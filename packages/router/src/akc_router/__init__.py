@@ -1,6 +1,22 @@
 """Deterministic routing and preflight policy."""
 
 from .calibration import CalibrationBin, expected_calibration_error
+from .categorical_shadow import (
+    CATEGORICAL_GATES,
+    CostShadowDecision,
+    EscalationShadow,
+    FailureClass,
+    FailureDomain,
+    ShadowComparison,
+    classify_failure,
+    compare_page_decision,
+    decide_escalation_categorical,
+    failure_domain,
+    select_first_route_categorical,
+    shadow_enabled,
+    shadow_evidence_payload,
+    shadow_verified_cost,
+)
 from .champion_matrix import ChampionCandidate, ChampionMatrix
 from .complementarity import (
     COMPLEMENTARITY_ARTIFACT,
@@ -12,7 +28,13 @@ from .complementarity import (
     rescues_for,
     select_cross_check_peer,
 )
-from .engine import decide_escalation, estimate_route_credits, select_first_route
+from .engine import (
+    LEGACY_GATES,
+    RoutingGates,
+    decide_escalation,
+    estimate_route_credits,
+    select_first_route,
+)
 from .estimation import (
     ClusterSamplePlan,
     CollectionEstimate,
@@ -48,6 +70,7 @@ from .models import (
     RoutingAudit,
 )
 from .preflight import (
+    UNMEASURABLE_VISUAL_METRICS,
     DocumentMetrics,
     PageMetrics,
     PageTechnicalClass,
@@ -78,12 +101,16 @@ from .research import (
     estimate_schedule,
     select_risk_constrained_candidate,
 )
+from .shadow_replay import ReplayReport, replay_file, replay_records
 
 __all__ = [
+    "CATEGORICAL_GATES",
     "COMPLEMENTARITY_ARTIFACT",
     "COMPLEMENTARITY_SHA256",
+    "LEGACY_GATES",
     "MEASURED_RESCUES",
     "MODE_PROFILE",
+    "UNMEASURABLE_VISUAL_METRICS",
     "BetaBinomialPosterior",
     "CalibrationBin",
     "CandidateForecast",
@@ -92,13 +119,17 @@ __all__ = [
     "ClusterSamplePlan",
     "CollectionEstimate",
     "CollectionEstimateInput",
+    "CostShadowDecision",
     "DataPolicy",
     "DimensionUnit",
     "DocumentMetrics",
     "EscalationAction",
     "EscalationDecision",
+    "EscalationShadow",
     "EstimateCalibration",
     "EstimateConfidence",
+    "FailureClass",
+    "FailureDomain",
     "FeatureFlags",
     "GpuClass",
     "GpuThermalState",
@@ -119,6 +150,7 @@ __all__ = [
     "ProviderRegistry",
     "ProviderUnavailableError",
     "QualitySignal",
+    "ReplayReport",
     "RescueMeasurement",
     "RiskTier",
     "Route",
@@ -128,27 +160,39 @@ __all__ = [
     "RouteProfile",
     "RouterContext",
     "RoutingAudit",
+    "RoutingGates",
     "ScheduleScenario",
     "SelectiveRouteDecision",
+    "ShadowComparison",
     "StaticDocumentFeatures",
     "build_cluster_identity",
     "build_zero_authority_learned_router_shadow",
     "calibrate_estimate",
+    "classify_failure",
     "classify_page",
+    "compare_page_decision",
     "decide_escalation",
+    "decide_escalation_categorical",
     "detect_script_distribution",
     "dominant_element",
     "estimate_collection",
     "estimate_route_credits",
     "estimate_schedule",
     "expected_calibration_error",
+    "failure_domain",
     "native_candidate",
     "native_requires_visual_cross_check",
     "preflight_difficulty",
+    "replay_file",
+    "replay_records",
     "rescues_for",
     "select_adaptive_samples",
     "select_cross_check_peer",
     "select_expected_verified_cost",
     "select_first_route",
+    "select_first_route_categorical",
     "select_risk_constrained_candidate",
+    "shadow_enabled",
+    "shadow_evidence_payload",
+    "shadow_verified_cost",
 ]

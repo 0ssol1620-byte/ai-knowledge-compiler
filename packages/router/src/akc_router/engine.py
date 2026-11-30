@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
+
 from .complementarity import (
     ARENA_MODEL_ROUTES,
     ROUTE_ARENA_MODELS,
@@ -25,6 +28,60 @@ from .preflight import (
     native_requires_visual_cross_check,
     preflight_difficulty,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class RoutingGates:
+    """The three places the router reads a blind scalar, as swappable predicates.
+
+    `LEGACY_GATES` is the authoritative behaviour and is byte-compatible with the
+    router before this seam existed. A replacement (see `categorical_shadow`) is
+    passed explicitly and only ever drives a zero-authority shadow decision; no
+    production caller selects anything but `LEGACY_GATES`.
+    """
+
+    # extra credit for a complex page (legacy: preflight_difficulty >= 50)
+    complex_page: Callable[[PageMetrics, frozenset[str]], bool]
+    # HPD_FAST eligibility (legacy: preflight_difficulty < 65 and handwriting < 0.2)
+    hpd_eligible: Callable[[PageMetrics, frozenset[str]], bool]
+    # reason code when the signal is accepted, None when it is not
+    # (legacy: passed and score >= 0.82, tier at 0.90)
+    accept_reason: Callable[[QualitySignal], str | None]
+
+
+def _legacy_complex_page(page: PageMetrics, unknown_metrics: frozenset[str]) -> bool:
+    return preflight_difficulty(page, unknown_metrics=unknown_metrics) >= 50
+
+
+def _legacy_hpd_eligible(page: PageMetrics, unknown_metrics: frozenset[str]) -> bool:
+    return preflight_difficulty(page, unknown_metrics=unknown_metrics) < 65 and (
+        page.handwriting_probability < 0.2
+    )
+
+
+def _legacy_accept_reason(signal: QualitySignal) -> str | None:
+    if (
+        signal.passed
+        and signal.score is not None
+        and signal.score >= 0.82
+        and not signal.empty_output
+        and not signal.repetition_failure
+        and not signal.provider_failure
+        and not signal.engine_specific_failure
+    ):
+        return (
+            "quality_gate_passed" if signal.score >= 0.90 else "quality_gate_passed_with_warnings"
+        )
+    return None
+
+
+LEGACY_GATES = RoutingGates(
+    complex_page=_legacy_complex_page,
+    hpd_eligible=_legacy_hpd_eligible,
+    accept_reason=_legacy_accept_reason,
+)
+
+_NO_UNKNOWN_METRICS: frozenset[str] = frozenset()
 
 _OCR_ROUTES = frozenset(
     {
@@ -126,10 +183,29 @@ def estimate_route_credits(
     page: PageMetrics,
 ) -> float:
     """Apply the later-priority v2 credit schedule deterministically."""
+    return _estimate_route_credits(
+        route,
+        context=context,
+        page=page,
+        gates=LEGACY_GATES,
+        unknown_metrics=_NO_UNKNOWN_METRICS,
+    )
+
+
+def _estimate_route_credits(
+    route: Route,
+    *,
+    context: RouterContext,
+    page: PageMetrics,
+    gates: RoutingGates,
+    unknown_metrics: frozenset[str],
+) -> float:
     if route in {Route.UNRESOLVED, Route.QUARANTINE, Route.AUTHORITY_RECONSTRUCTION}:
         return 0.0
     credits = 0.25 if route == Route.NATIVE else 1.0 if route in _OCR_ROUTES else 0.0
-    complex_page = preflight_difficulty(page) >= 50 or native_requires_visual_cross_check(page)
+    complex_page = gates.complex_page(page, unknown_metrics) or native_requires_visual_cross_check(
+        page
+    )
     if complex_page:
         credits += 0.5
     if context.mode == ProcessingMode.PRECISION:
@@ -138,6 +214,21 @@ def estimate_route_credits(
 
 
 def select_first_route(context: RouterContext, page: PageMetrics) -> RouteDecision:
+    return _select_first_route(
+        context,
+        page,
+        gates=LEGACY_GATES,
+        unknown_metrics=_NO_UNKNOWN_METRICS,
+    )
+
+
+def _select_first_route(
+    context: RouterContext,
+    page: PageMetrics,
+    *,
+    gates: RoutingGates,
+    unknown_metrics: frozenset[str],
+) -> RouteDecision:
     profile = MODE_PROFILE[context.mode]
     high_risk = context.risk_tier == RiskTier.HIGH
     if native_candidate(page):
@@ -146,10 +237,12 @@ def select_first_route(context: RouterContext, page: PageMetrics) -> RouteDecisi
                 route=Route.NATIVE,
                 route_profile=profile,
                 reason_codes=("native_text_quality_pass",),
-                expected_credits=estimate_route_credits(
+                expected_credits=_estimate_route_credits(
                     Route.NATIVE,
                     context=context,
                     page=page,
+                    gates=gates,
+                    unknown_metrics=unknown_metrics,
                 ),
                 requires_visual_parse=native_requires_visual_cross_check(page),
                 require_cross_check=high_risk or native_requires_visual_cross_check(page),
@@ -165,18 +258,19 @@ def select_first_route(context: RouterContext, page: PageMetrics) -> RouteDecisi
         context.feature_flags.hpd_enabled
         and context.mode == ProcessingMode.SPEED
         and language in {"en", "zh", "zh-cn", "zh-tw"}
-        and preflight_difficulty(page) < 65
-        and page.handwriting_probability < 0.2
+        and gates.hpd_eligible(page, unknown_metrics)
     ):
         return _require_ready_route(
             RouteDecision(
                 route=Route.HPD_FAST,
                 route_profile=profile,
                 reason_codes=("speed_mode", "supported_language", "hpd_eligible"),
-                expected_credits=estimate_route_credits(
+                expected_credits=_estimate_route_credits(
                     Route.HPD_FAST,
                     context=context,
                     page=page,
+                    gates=gates,
+                    unknown_metrics=unknown_metrics,
                 ),
                 requires_visual_parse=True,
                 require_cross_check=high_risk,
@@ -193,10 +287,12 @@ def select_first_route(context: RouterContext, page: PageMetrics) -> RouteDecisi
                 route=Route.PADDLE_FAST,
                 route_profile=profile,
                 reason_codes=("speed_mode", "paddle_fast_enabled"),
-                expected_credits=estimate_route_credits(
+                expected_credits=_estimate_route_credits(
                     Route.PADDLE_FAST,
                     context=context,
                     page=page,
+                    gates=gates,
+                    unknown_metrics=unknown_metrics,
                 ),
                 requires_visual_parse=True,
                 require_cross_check=high_risk,
@@ -212,10 +308,12 @@ def select_first_route(context: RouterContext, page: PageMetrics) -> RouteDecisi
             route=Route.PADDLE_VL,
             route_profile=profile,
             reason_codes=("visual_parse_required",),
-            expected_credits=estimate_route_credits(
+            expected_credits=_estimate_route_credits(
                 Route.PADDLE_VL,
                 context=context,
                 page=page,
+                gates=gates,
+                unknown_metrics=unknown_metrics,
             ),
             requires_visual_parse=True,
             require_cross_check=high_risk or context.mode == ProcessingMode.PRECISION,
@@ -244,6 +342,25 @@ def decide_escalation(
     attempt_number: int,
     max_attempts: int,
     context: RouterContext,
+) -> EscalationDecision:
+    return _decide_escalation(
+        current_route=current_route,
+        signal=signal,
+        attempt_number=attempt_number,
+        max_attempts=max_attempts,
+        context=context,
+        gates=LEGACY_GATES,
+    )
+
+
+def _decide_escalation(
+    *,
+    current_route: Route,
+    signal: QualitySignal,
+    attempt_number: int,
+    max_attempts: int,
+    context: RouterContext,
+    gates: RoutingGates,
 ) -> EscalationDecision:
     if attempt_number < 1 or max_attempts < 1:
         raise ValueError("attempt counts start at one")
@@ -352,23 +469,12 @@ def decide_escalation(
             policy_version=context.policy_version,
         )
 
-    if (
-        signal.passed
-        and signal.score is not None
-        and signal.score >= 0.82
-        and not signal.empty_output
-        and not signal.repetition_failure
-        and not signal.provider_failure
-        and not signal.engine_specific_failure
-    ):
+    accept_reason = gates.accept_reason(signal)
+    if accept_reason is not None:
         return EscalationDecision(
             action=EscalationAction.ACCEPT,
             route=current_route,
-            reason_codes=(
-                "quality_gate_passed"
-                if signal.score >= 0.90
-                else "quality_gate_passed_with_warnings",
-            ),
+            reason_codes=(accept_reason,),
             attempt_number=attempt_number,
             policy_version=context.policy_version,
         )

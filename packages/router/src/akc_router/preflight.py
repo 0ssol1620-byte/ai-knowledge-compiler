@@ -175,17 +175,52 @@ def native_requires_visual_cross_check(metrics: PageMetrics) -> bool:
     )
 
 
-def preflight_difficulty(metrics: PageMetrics) -> float:
+#: Metrics the worker cannot measure from a native text layer; it persists them as
+#: sentinels together with this list (``unknown_visual_metrics``).
+UNMEASURABLE_VISUAL_METRICS = frozenset(
+    {
+        "handwriting_probability",
+        "rotation_degrees",
+        "skew_degrees",
+        "blur_score",
+        "contrast_score",
+        "small_text_score",
+    }
+)
+_VISUAL_CLASS_PRECONDITIONS = frozenset(
+    {"handwriting_probability", "rotation_degrees", "skew_degrees"}
+)
+
+
+def _require_known_metric_names(unknown_metrics: frozenset[str]) -> None:
+    unrecognised = unknown_metrics - UNMEASURABLE_VISUAL_METRICS
+    if unrecognised:
+        raise ValueError(f"unknown_metrics names no unmeasurable metric: {sorted(unrecognised)}")
+
+
+def preflight_difficulty(
+    metrics: PageMetrics, *, unknown_metrics: frozenset[str] = frozenset()
+) -> float:
+    """Difficulty score; a metric named in ``unknown_metrics`` contributes 0, not its sentinel."""
+    _require_known_metric_names(unknown_metrics)
     score = 0.0
     score += 22 if metrics.native_text_chars < 30 else 0
     score += 12 * min(1.0, metrics.image_coverage)
     score += 12 * min(1.0, metrics.table_density)
     score += 10 * min(1.0, metrics.formula_density * 4)
     score += 8 * min(1.0, metrics.chart_probability)
-    score += 10 * min(1.0, abs(metrics.skew_degrees) / 8)
-    score += 6 if metrics.rotation_degrees % 360 != 0 else 0
-    score += 8 * min(1.0, metrics.blur_score)
-    score += 6 * min(1.0, metrics.small_text_score)
+    score += (
+        10 * min(1.0, abs(metrics.skew_degrees) / 8) if "skew_degrees" not in unknown_metrics else 0
+    )
+    score += (
+        6
+        if "rotation_degrees" not in unknown_metrics and metrics.rotation_degrees % 360 != 0
+        else 0
+    )
+    score += 8 * min(1.0, metrics.blur_score) if "blur_score" not in unknown_metrics else 0
+    score += (
+        6 * min(1.0, metrics.small_text_score) if "small_text_score" not in unknown_metrics else 0
+    )
     score += (
         6
         if len([value for value in metrics.script_distribution.values() if value > 0.1]) >= 2
@@ -194,10 +229,20 @@ def preflight_difficulty(metrics: PageMetrics) -> float:
     return min(100.0, score)
 
 
-def classify_page(metrics: PageMetrics) -> PageTechnicalClass:
-    if metrics.handwriting_probability >= 0.50:
+def classify_page(
+    metrics: PageMetrics, *, unknown_metrics: frozenset[str] = frozenset()
+) -> PageTechnicalClass:
+    """Technical class; a rule whose input metric is in ``unknown_metrics`` is skipped.
+
+    A page whose class cannot be established from measured inputs is ``UNKNOWN``;
+    a sentinel is never read as a measurement (WO-ROUTER-CORE-1, ADR-012).
+    """
+    _require_known_metric_names(unknown_metrics)
+    if "handwriting_probability" not in unknown_metrics and metrics.handwriting_probability >= 0.50:
         return PageTechnicalClass.HANDWRITTEN
-    if metrics.rotation_degrees or abs(metrics.skew_degrees) >= 3.0:
+    if ("rotation_degrees" not in unknown_metrics and metrics.rotation_degrees) or (
+        "skew_degrees" not in unknown_metrics and abs(metrics.skew_degrees) >= 3.0
+    ):
         return PageTechnicalClass.ROTATED_OR_WARPED
     if metrics.table_density >= 0.20:
         return PageTechnicalClass.TABLE_HEAVY
@@ -205,16 +250,26 @@ def classify_page(metrics: PageMetrics) -> PageTechnicalClass:
         return PageTechnicalClass.FORMULA_HEAVY
     if metrics.chart_probability >= 0.50:
         return PageTechnicalClass.CHART_HEAVY
+    # The visual classes below are only true if the page is not handwritten and not
+    # rotated/warped, which the rules above could not rule out when those inputs are
+    # unmeasured. Asserting one would fabricate a class, so say UNKNOWN instead.
+    visual_class_unprovable = bool(unknown_metrics & _VISUAL_CLASS_PRECONDITIONS)
     if metrics.image_coverage >= 0.90 and metrics.native_text_chars < 30:
-        return PageTechnicalClass.PHOTO_DOCUMENT
+        return (
+            PageTechnicalClass.UNKNOWN
+            if visual_class_unprovable
+            else PageTechnicalClass.PHOTO_DOCUMENT
+        )
     if native_candidate(metrics):
         if native_requires_visual_cross_check(metrics):
             return PageTechnicalClass.NATIVE_COMPLEX
         return PageTechnicalClass.NATIVE_CLEAN
     if metrics.native_text_chars and metrics.image_coverage >= 0.25:
-        return PageTechnicalClass.MIXED
+        return PageTechnicalClass.UNKNOWN if visual_class_unprovable else PageTechnicalClass.MIXED
     if metrics.native_text_chars < 30 and metrics.image_coverage >= 0.50:
-        if preflight_difficulty(metrics) >= 50:
+        if visual_class_unprovable:
+            return PageTechnicalClass.UNKNOWN
+        if preflight_difficulty(metrics, unknown_metrics=unknown_metrics) >= 50:
             return PageTechnicalClass.SCAN_COMPLEX
         return PageTechnicalClass.SCAN_TEXT
     return PageTechnicalClass.UNKNOWN
