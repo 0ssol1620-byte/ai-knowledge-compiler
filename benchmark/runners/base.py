@@ -28,7 +28,12 @@ class RunnerUnavailable(RuntimeError):
 
 # Every environment value a runner sends as a credential. A runner reads one only through
 # ``read_credential``; ``seal`` keeps all of them out of what any runner returns or raises.
-CREDENTIAL_ENV = ("AKC_BENCHMARK_PROVIDER_TOKEN", "GEMINI_API_KEY", "MISTRAL_API_KEY")
+CREDENTIAL_ENV = (
+    "AKC_BENCHMARK_PROVIDER_TOKEN",
+    "GEMINI_API_KEY",
+    "MISTRAL_API_KEY",
+    "ANTHROPIC_API_KEY",
+)
 PROVIDER_CREDENTIAL = CREDENTIAL_ENV[0]  # the bearer token of chat and external runners
 CREDENTIAL_IN_RESULT = "credential_in_result"
 

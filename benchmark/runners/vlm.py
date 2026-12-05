@@ -48,6 +48,7 @@ REFUSAL_REASONS = frozenset(
         "prompt_blocked",
         "output_token_cutoff",  # finishReason MAX_TOKENS: the API's own cutoff was reached
         "output_tokens_over_bound",  # candidates + thoughts above maxOutputTokens
+        "model_refusal",  # the model declined (Anthropic stop_reason "refusal"): semantic
     }
 )
 
@@ -198,6 +199,7 @@ def exchange(
     extract: Callable[[dict[str, Any]], tuple[str, Any, bool]],
     receipt_base: dict[str, Any],
     unavailable_statuses: frozenset[int] = frozenset(),
+    transport: Callable[..., tuple[int, str, bytes]] | None = None,
 ) -> dict[str, Any]:
     """``build(mime, image)`` -> (request JSON, headers);
     ``extract(response)`` -> (text, usage, whether the response attests the pinned revision).
@@ -218,6 +220,7 @@ def exchange(
             extract=extract,
             receipt_base=receipt_base,
             unavailable_statuses=unavailable_statuses,
+            transport=transport,
         ),
     )
 
@@ -230,6 +233,7 @@ def _exchange(
     extract: Callable[[dict[str, Any]], tuple[str, Any, bool]],
     receipt_base: dict[str, Any],
     unavailable_statuses: frozenset[int],
+    transport: Callable[..., tuple[int, str, bytes]] | None = None,
 ) -> dict[str, Any]:
     mime, image, render = page_image(payload)
     request, headers = build(mime, image)
@@ -245,7 +249,8 @@ def _exchange(
         "request_sha256": hashlib.sha256(body).hexdigest(),
     }
     started = time.perf_counter()
-    status, content_type, raw = post_bytes(
+    # ``transport`` is a test/dry-run seam; looked up late so a patched ``post_bytes`` still works
+    status, content_type, raw = (transport or post_bytes)(
         config, body, {"Content-Type": "application/json", **headers}
     )
     latency_ms = (time.perf_counter() - started) * 1000.0
