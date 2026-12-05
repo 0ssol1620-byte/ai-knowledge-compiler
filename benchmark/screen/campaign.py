@@ -165,9 +165,7 @@ class Campaign:
     def has_receipt(self, stage_id: str) -> bool:
         return any(p["stage"] == stage_id for p in self._payloads("campaign.stage_receipt.v1"))
 
-    def reserve_stage(
-        self, stage_id: str, maximum_cost_usd: Decimal | str | None = None
-    ) -> None:
+    def reserve_stage(self, stage_id: str, maximum_cost_usd: Decimal | str | None = None) -> None:
         """Reserve worst-case cost. Call before any provider write for the stage."""
         if self.stopped:
             raise ContractError("campaign is stopped; no new reservations")
