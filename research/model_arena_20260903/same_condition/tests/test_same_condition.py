@@ -487,3 +487,28 @@ def test_happy_path_with_a_fake_adapter_settles_actuals(tmp_path: Path) -> None:
     assert Counting.calls == 3 and out["pages"] == 3
     assert out["usd"] == pytest.approx(0.003)
     assert Ledger(tmp_path / "l.jsonl", ENV_ID, 1.0).committed() == pytest.approx(0.003)
+
+
+def test_a_settlement_above_the_reservation_is_recorded_and_stops_the_run(tmp_path: Path) -> None:
+    from same_condition.ledger import SettlementExceeded
+
+    lg = Ledger(tmp_path / "l.jsonl", ENV_ID, 1.0)
+    lg.reserve("a", 0.05)
+    with pytest.raises(SettlementExceeded):
+        lg.settle("a", 0.06)
+    assert lg.committed() == pytest.approx(0.06)  # the spend is recorded truthfully
+    assert [e["event"] for e in lg.events] == ["reserve", "overrun"]
+    lg.reserve("b", 0.05)
+    lg.settle("b", 0.05)  # exactly the reservation is fine
+    with pytest.raises(SettlementExceeded, match="nothing was reserved"):
+        lg.settle("never-reserved", 0.0)
+
+
+def test_a_zero_or_negative_reservation_is_refused_unless_explicitly_free(tmp_path: Path) -> None:
+    lg = Ledger(tmp_path / "l.jsonl", ENV_ID, 1.0)
+    for bad in (0.0, -0.1):
+        with pytest.raises(BudgetExceeded, match="positive"):
+            lg.reserve("a", bad)
+    lg.reserve("free", 0.0, allow_zero=True)
+    with pytest.raises(BudgetExceeded):
+        lg.reserve("neg", -1.0, allow_zero=True)

@@ -18,6 +18,7 @@ RapidOCR release and model files ran is the caller's pin to record (register row
 from __future__ import annotations
 
 import hashlib
+import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -88,12 +89,18 @@ def pdfium_pages(data: bytes) -> Pages:
 def load_engine(**params: Any) -> Engine:
     """The real RapidOCR on CPU. ``params`` are the engine's own (model paths, language), taken
     from the caller's pinned release; nothing is defaulted silently."""
+    if not params:
+        raise RunnerUnavailable("A0 needs the pinned RapidOCR params (models, language)")
+    # RapidOCR 3.x fetches a missing model by itself: only explicit local files are accepted, so
+    # a run can never download. The one-time model fetch is a separate, recorded step.
+    for part in ("Det", "Rec"):
+        path = params.get(f"{part}.model_path")
+        if not isinstance(path, str) or not os.path.isabs(path) or not os.path.isfile(path):
+            raise RunnerUnavailable(f"A0 needs an existing absolute local {part}.model_path")
     try:
         from rapidocr import RapidOCR  # type: ignore[import-not-found,unused-ignore]
     except ImportError as exc:
         raise RunnerUnavailable("rapidocr is not installed; A0 cannot run") from exc
-    if not params:
-        raise RunnerUnavailable("A0 needs the pinned RapidOCR params (models, language)")
     engine = RapidOCR(params=params)
 
     def read(png: bytes) -> list[tuple[str, float]]:

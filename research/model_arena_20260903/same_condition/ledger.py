@@ -20,6 +20,11 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
+class SettlementExceeded(BudgetExceeded):
+    """A call cost more than was reserved for it. Spend stays recorded (truthfully); the run
+    stops. The reservation is never raised after the fact."""
+
+
 class Ledger:
     def __init__(self, path: Path, envelope_id: str, cap_usd: float) -> None:
         self.path, self.envelope_id, self.cap = Path(path), envelope_id, float(cap_usd)
@@ -46,7 +51,7 @@ class Ledger:
                 continue
             if ev["event"] == "reserve":
                 reserved[ev["ref"]] = ev["usd"]
-            elif ev["event"] == "settle":
+            elif ev["event"] in ("settle", "overrun"):
                 settled[ev["ref"]] = ev["usd"]
         return round(
             sum(settled.get(r, u) for r, u in reserved.items())
@@ -72,7 +77,9 @@ class Ledger:
             fh.write(json.dumps(ev, sort_keys=True) + "\n")
         self.events.append(ev)
 
-    def reserve(self, ref: str, usd: float) -> None:
+    def reserve(self, ref: str, usd: float, *, allow_zero: bool = False) -> None:
+        if not isinstance(usd, int | float) or usd < 0 or (usd == 0 and not allow_zero):
+            raise BudgetExceeded("a reservation must be a positive worst-case amount")
         before = self.committed()
         if before + usd > self.cap + 1e-9:
             raise BudgetExceeded(f"reserve {usd} would take committed {before} past cap {self.cap}")
@@ -83,6 +90,14 @@ class Ledger:
                 self._append("alert", f"{int(a * 100)}%", after)
 
     def settle(self, ref: str, usd_actual: float) -> None:
+        reserved = {e["ref"]: e["usd"] for e in self.events if e["event"] == "reserve"}
+        if ref not in reserved:
+            raise SettlementExceeded(f"settle {ref}: nothing was reserved for it")
+        if usd_actual > reserved[ref] + 1e-9:
+            self._append("overrun", ref, usd_actual, reserved=reserved[ref])
+            raise SettlementExceeded(
+                f"settle {ref}: actual {usd_actual} is above the reserved {reserved[ref]}"
+            )
         self._append("settle", ref, usd_actual)
 
     def sha256(self) -> str:

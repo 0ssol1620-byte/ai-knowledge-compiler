@@ -38,7 +38,7 @@ from .a0 import A0Provider
 from .cost_plan import load as load_snapshot
 from .cost_plan import row as price_row
 from .outputs import OutputStore
-from .runner import PROVIDERS, PageResult, Refused
+from .runner import PROVIDERS, SUBSCRIPTION_ARMS, PageResult, Refused
 
 # The failure reasons that say what happened to the request, not what the model wrote.
 # Parity with benchmark.screen.hosted.operational is pinned by a test.
@@ -200,6 +200,15 @@ class RunnerProvider:
             if not isinstance(key, str):
                 raise Refused("pod arm needs plan.pod_price_key (a snapshot row, e.g. A40)")
             self.pod_usd = float(price_row(snap, key)["usd"])
+        cand = plan["candidate"]
+        if (cand["provider_kind"] == "subscription") != (self.arm.kind == "subscription") or (
+            cand["registry_id"] != registry_id
+        ):
+            raise Refused("plan candidate kind or registry id does not match the adapter's arm")
+        if (self.arm.kind == "subscription") != (registry_id in SUBSCRIPTION_ARMS):
+            raise Refused("subscription arm table and runner.SUBSCRIPTION_ARMS disagree")
+        if self.arm.kind == "subscription" and not plan.get("outputs_dir"):
+            raise Refused("a subscription arm needs plan.outputs_dir (its usage-limit stop marker)")
         needed = ("corpus_root", "cases") + (
             () if self.arm.kind == "subscription" else ("endpoint",)
         )

@@ -198,3 +198,37 @@ def test_the_real_2026_09_frozen_outputs_replay_cleanly() -> None:
     )
     assert len(docs) == 14 and all(R.validate(d) == [] for d in docs)
     assert len(index["skipped"]) == 6
+
+
+def test_a_replay_arm_never_yields_a_same_condition_key(frozen: Path) -> None:
+    a = replayed(frozen)
+    with pytest.raises(ValueError, match="REPLAY_OF_FROZEN"):
+        R.same_condition_key([a, a])
+    b = resealed(a, lambda d: d.update(receipt_id="arena-arm-bbbbbbbbbbbbbbbb"))
+    errs = _bench_errors([a, b])
+    assert any("REPLAY_OF_FROZEN" in e for e in errs), errs
+
+
+def _bench_errors(arms: list[dict[str, Any]]) -> list[str]:
+    H = "sha256:" + "a" * 64
+    bench = R.seal(
+        {
+            "schema_version": "arena-receipt.v1",
+            "kind": "benchmark_receipt",
+            "receipt_id": "arena-bench-0123456789abcdef",
+            "created_at": "2026-12-02T00:00:00Z",
+            "benchmark_id": "SC-1",
+            "preregistration": {
+                "id": "prereg-sc1",
+                "sha256": H,
+                "frozen_at": "2026-11-30T00:00:00Z",
+            },
+            "same_condition_key": "sha256:" + "1" * 64,
+            "arms": [
+                {"receipt_id": x["receipt_id"], "receipt_digest": x["receipt_digest"]} for x in arms
+            ],
+            "hypotheses": [{"id": "H1", "outcome": "inconclusive"}],
+            "decision": {"activation_eligible": False, "reasons": [], "adr_required": False},
+        }
+    )
+    return R.validate_benchmark(bench, arms)

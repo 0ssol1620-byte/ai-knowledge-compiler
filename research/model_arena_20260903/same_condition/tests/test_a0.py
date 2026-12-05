@@ -148,3 +148,24 @@ def test_pdfium_reads_a_real_text_layer_and_renders_a_png() -> None:
     assert pages.render_png(0).startswith(b"\x89PNG")
     blank = a0.pdfium_pages(_tiny_pdf(None))
     assert blank.native_text(0).strip() == ""
+
+
+def test_the_real_engine_never_downloads_it_needs_local_absolute_model_files(
+    tmp_path: Path,
+) -> None:
+    det, rec = tmp_path / "det.onnx", tmp_path / "rec.onnx"
+    det.write_bytes(b"x")
+    rec.write_bytes(b"x")
+    good = {"Det.model_path": str(det), "Rec.model_path": str(rec)}
+    for bad in (
+        {"Det.model_path": str(det)},  # no Rec
+        {**good, "Rec.model_path": "rec.onnx"},  # relative
+        {**good, "Rec.model_path": str(tmp_path / "missing.onnx")},  # absent: would be fetched
+        {**good, "Det.model_path": None},
+        {"lang": "korean"},  # a name, not a file
+    ):
+        with pytest.raises(RunnerUnavailable, match="model_path"):
+            a0.load_engine(**bad)
+    # with good paths the next refusal is the missing package, not a path
+    with pytest.raises(RunnerUnavailable, match="rapidocr"):
+        a0.load_engine(**good)

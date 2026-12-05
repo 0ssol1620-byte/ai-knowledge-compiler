@@ -79,14 +79,14 @@ def host_allowlist() -> set[str]:
     }
 
 
-def environment_without(
+def environment_only(
     names: Iterable[str], environ: Mapping[str, str] | None = None
 ) -> dict[str, str]:
-    """A copy of the environment (or ``environ``) with ``names`` removed, for a child process."""
-    env = dict(os.environ if environ is None else environ)
-    for name in names:
-        env.pop(name, None)
-    return env
+    """ALLOW-LIST: only ``names`` (case-insensitive, as Windows spells them) of the environment
+    (or ``environ``), for a child process. Everything else, secrets included, stays behind."""
+    wanted = {n.upper() for n in names}
+    source = os.environ if environ is None else environ
+    return {k: v for k, v in source.items() if k.upper() in wanted}
 
 
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@/-]{0,127}")

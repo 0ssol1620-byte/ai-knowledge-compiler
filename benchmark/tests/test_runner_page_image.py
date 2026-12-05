@@ -1195,7 +1195,7 @@ def test_runners_read_credentials_only_through_the_door() -> None:
 
     allowed = {("base.py", "read_credential"), ("base.py", "carries_credential")}
     allowed.add(("base.py", "host_allowlist"))  # the host allowlist, not a credential
-    allowed.add(("base.py", "environment_without"))  # a child's environment minus API routes
+    allowed.add(("base.py", "environment_only"))  # a child's allow-listed environment
     hits = set()
     for path in sorted((ROOT / "benchmark" / "runners").glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))

@@ -384,3 +384,101 @@ def test_a_usage_limit_stops_the_run_and_leaves_a_marker_that_blocks_a_rerun(
         assert marker.is_file()
         with pytest.raises(runner.Refused, match="usage limit"):
             adapters.FACTORIES["claude_cli_subscription"](plan)
+
+
+# ---- a paid arm cannot be made free by its label ---------------------------------------------
+
+
+def _mislabel(tmp_path: Path, rid: str, kind: str, upper: float) -> dict[str, Any]:
+    plan = make_plan(tmp_path, rid, outputs_dir=str(tmp_path / "raw"))
+    plan["candidate"]["provider_kind"] = kind
+    plan["per_page_usd_upper"] = upper
+    return plan
+
+
+@pytest.mark.parametrize("rid", ["claude_sonnet_5_5", "mistral_ocr_4", "gemini_4_hydrogen"])
+def test_a_paid_arm_labelled_subscription_with_a_zero_bound_is_refused_everywhere(
+    rid: str, tmp_path: Path
+) -> None:
+    plan = _mislabel(tmp_path, rid, "subscription", 0.0)
+    assert any("subscription" in e for e in runner.plan_errors(plan))
+    with pytest.raises(runner.Refused):
+        adapters.FACTORIES[rid](plan)
+    with dry_run.fake_world():
+        (tmp_path / "env.json").write_text(
+            json.dumps(
+                {
+                    "envelope_id": dry_run.ENVELOPE_ID,
+                    "cap_usd": 1.0,
+                    "expires_at": "2099-01-01T00:00:00Z",
+                    "phases": ["P2"],
+                    "benchmark_id": "SC-1-DRYRUN",
+                }
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(runner.Refused):
+            runner.execute(
+                plan,
+                tmp_path / "env.json",
+                tmp_path / "ledger.jsonl",
+                environ={runner.ENV_NAME: dry_run.ENVELOPE_ID},
+                now=datetime(2026, 12, 6, tzinfo=UTC),
+            )
+    assert not (tmp_path / "ledger.jsonl").exists()  # refused before anything was reserved
+
+
+def test_the_subscription_arm_labelled_as_a_paid_kind_is_refused(tmp_path: Path) -> None:
+    plan = _mislabel(tmp_path, "claude_cli_subscription", "hosted_api", 0.05)
+    assert any("subscription" in e for e in runner.plan_errors(plan))
+    with pytest.raises(runner.Refused):
+        adapters.FACTORIES["claude_cli_subscription"](plan)
+
+
+def test_a_zero_bound_on_a_paid_arm_with_the_right_label_is_refused(tmp_path: Path) -> None:
+    plan = _mislabel(tmp_path, "claude_sonnet_5_5", "hosted_api", 0.0)
+    assert any("positive" in e for e in runner.plan_errors(plan))
+
+
+def test_a_candidate_registry_id_must_be_the_adapters(tmp_path: Path) -> None:
+    plan = make_plan(tmp_path, "mistral_ocr_4")
+    plan["candidate"]["registry_id"] = "claude_sonnet_5_5"
+    with pytest.raises(runner.Refused, match="registry id"):
+        adapters.FACTORIES["mistral_ocr_4"](plan)
+
+
+def test_an_actual_above_the_reservation_stops_the_run_and_keeps_the_spend(
+    tmp_path: Path,
+) -> None:
+    plan = make_plan(tmp_path, "claude_sonnet_5_5")
+    plan["per_page_usd_upper"] = 0.001  # below the 0.024 the page really costs
+    with dry_run.fake_world():
+        (tmp_path / "env.json").write_text(
+            json.dumps(
+                {
+                    "envelope_id": dry_run.ENVELOPE_ID,
+                    "cap_usd": 1.0,
+                    "expires_at": "2099-01-01T00:00:00Z",
+                    "phases": ["P2"],
+                    "benchmark_id": "SC-1-DRYRUN",
+                }
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(BudgetExceeded, match="above the reserved"):
+            runner.execute(
+                plan,
+                tmp_path / "env.json",
+                tmp_path / "ledger.jsonl",
+                environ={runner.ENV_NAME: dry_run.ENVELOPE_ID},
+                now=datetime(2026, 12, 6, tzinfo=UTC),
+            )
+    events = [json.loads(x) for x in (tmp_path / "ledger.jsonl").read_text("utf-8").splitlines()]
+    assert [e["event"] for e in events][:2] == ["reserve", "overrun"] and events[1]["usd"] == 0.024
+
+
+def test_a_subscription_plan_without_outputs_dir_is_refused(tmp_path: Path) -> None:
+    plan = make_plan(tmp_path, "claude_cli_subscription")
+    plan.pop("outputs_dir", None)
+    with pytest.raises(runner.Refused, match="outputs_dir"):
+        adapters.FACTORIES["claude_cli_subscription"](plan)

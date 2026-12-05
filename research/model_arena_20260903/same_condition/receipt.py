@@ -60,6 +60,8 @@ def same_condition_key(arms: list[dict[str, Any]]) -> str:
                 (c.get("render") or {}).get("spec_sha256"),
             ]
         )
+    if any(a.get("run_status") == "REPLAY_OF_FROZEN" for a in arms):
+        raise ValueError("a REPLAY_OF_FROZEN arm is never part of a same-condition comparison")
     uniq = {json.dumps(p) for p in parts}
     if len(uniq) != 1:
         raise ValueError("arms do not share one condition tuple")
@@ -249,6 +251,9 @@ def validate_benchmark(bench: dict[str, Any], arms: list[dict[str, Any]]) -> lis
         errors.append(
             "preregistration.frozen_at must precede every arm receipt (frozen before the run)"
         )
+    if any(a.get("run_status") == "REPLAY_OF_FROZEN" for a in present):
+        errors.append("a REPLAY_OF_FROZEN arm cannot be in a benchmark receipt (not comparable)")
+        return errors
     kinds = {a["candidate"]["provider_kind"] == "subscription" for a in present}
     if len(kinds) > 1:
         errors.append(

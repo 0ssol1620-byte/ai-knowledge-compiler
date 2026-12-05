@@ -71,7 +71,7 @@ from pathlib import Path
 from typing import Any
 
 from .anthropic_messages import GA_MODEL_IDS, RETRY_DELAYS
-from .base import RunnerConfig, RunnerUnavailable, environment_without, host_allowlist, seal
+from .base import RunnerConfig, RunnerUnavailable, environment_only, host_allowlist, seal
 from .vlm import GENERIC_PROMPT, _flat_usage, config_sha256, failure, page_image, render_settings
 
 PROVIDER = "claude_cli_headless"
@@ -91,13 +91,26 @@ DEVIATIONS = (
 )
 CLI_HARNESS_OVERHEAD_TOKENS = 670  # input tokens of the empty-prompt probe (lead, 2026-12-06)
 CHILD_ENV = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"}
-# routes that would bill or reach somewhere else than the user's subscription
-FORBIDDEN_ENV = (
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-    "CLAUDE_CODE_USE_FOUNDRY",
+# ALLOW-LIST of what the child process may inherit: enough to start and to read its own login
+# (profile and config directories), nothing else. No AKC_*, no *_KEY/*_TOKEN/*_SECRET, no HF_*,
+# no RUNPOD_*, no proxy variables (they can carry credentials). The login is the CLI's own.
+# CLAUDE_CONFIG_DIR is passed only when the founder set it; a token-based login
+# (CLAUDE_CODE_OAUTH_TOKEN) is NOT passed: a founder who needs it decides that on the canary.
+CHILD_ENV_ALLOW = (
+    "PATH",
+    "PATHEXT",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "USERPROFILE",
+    "HOME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
+    "CLAUDE_CONFIG_DIR",
 )
 _LIMIT_TEXT = re.compile(
     r"usage limit|rate limit|limit reached|limit will reset|out of extra usage|too many requests",
@@ -203,8 +216,8 @@ def stdin_for(mime: str, image: bytes) -> bytes:
 
 
 def child_env(source: dict[str, str] | None = None) -> dict[str, str]:
-    """The parent's environment without any API route: the CLI then uses its own login."""
-    return {**environment_without(FORBIDDEN_ENV, source), **CHILD_ENV}
+    """Allow-listed environment for the ``claude`` child, plus the two harness switches."""
+    return {**environment_only(CHILD_ENV_ALLOW, source), **CHILD_ENV}
 
 
 def _events(raw: bytes) -> list[dict[str, Any]]:

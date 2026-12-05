@@ -37,6 +37,9 @@ from .receipt import load_schema, pin_errors
 
 ENV_NAME = "ARENA_BUDGET_ENVELOPE_ID"
 EXIT_OK, EXIT_REFUSED, EXIT_BUDGET = 0, 2, 3
+# The only arms that may reserve 0 USD (a subscription is never billed per call). A closed set:
+# a plan cannot make a paid arm free by labelling it.
+SUBSCRIPTION_ARMS = frozenset({"claude_cli_subscription"})
 
 
 class Refused(RuntimeError):
@@ -84,7 +87,13 @@ def plan_errors(plan: dict[str, Any]) -> list[str]:
     if not plan["page_ids"] or len(set(plan["page_ids"])) != len(plan["page_ids"]):
         errs.append("page_ids must be non-empty and unique")
     upper = plan["per_page_usd_upper"]
-    free = plan["candidate"]["provider_kind"] == "subscription"  # reserves 0 USD, still logged
+    cand = plan["candidate"]
+    if (cand["provider_kind"] == "subscription") != (cand["registry_id"] in SUBSCRIPTION_ARMS):
+        errs.append(
+            "provider_kind subscription is valid only for the subscription arm "
+            f"({', '.join(sorted(SUBSCRIPTION_ARMS))}) and that arm only"
+        )
+    free = cand["registry_id"] in SUBSCRIPTION_ARMS  # reserves 0 USD, still logged
     if not isinstance(upper, (int, float)) or upper < 0 or (upper == 0 and not free):
         errs.append(
             "per_page_usd_upper must be a positive worst-case bound (0 only for a subscription)"
@@ -146,7 +155,9 @@ def execute(
     pages, usd = 0, 0.0
     buckets: dict[str, dict[str, int]] = {"operational": {}, "semantic": {}}
     for page in plan["page_ids"]:
-        ledger.reserve(page, plan["per_page_usd_upper"])
+        ledger.reserve(
+            page, plan["per_page_usd_upper"], allow_zero=cand["registry_id"] in SUBSCRIPTION_ARMS
+        )
         res = provider.run(page)
         ledger.settle(page, res.usd_actual)
         pages += 1
@@ -188,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     except Refused as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return EXIT_REFUSED
-    except BudgetExceeded as exc:
+    except BudgetExceeded as exc:  # includes SettlementExceeded: spend recorded, run stopped
         print(f"BUDGET: {exc}", file=sys.stderr)
         return EXIT_BUDGET
     return EXIT_OK

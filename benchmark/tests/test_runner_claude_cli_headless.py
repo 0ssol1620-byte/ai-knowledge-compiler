@@ -152,15 +152,45 @@ def test_the_scratch_directory_is_empty_and_outside_a_repository(world) -> None:
     assert not (cwd.parent / "CLAUDE.md").exists()
 
 
-def test_every_api_route_is_scrubbed_from_the_child_environment(
+SECRETS = {
+    "ANTHROPIC_API_KEY": "sk-ant-FAKE-in-process-1",
+    "ANTHROPIC_AUTH_TOKEN": "FAKE-in-process-2",
+    "CLAUDE_CODE_OAUTH_TOKEN": "FAKE-in-process-3",
+    "CLAUDE_CODE_USE_BEDROCK": "1",
+    "AKC_BENCHMARK_PROVIDER_TOKEN": "FAKE-in-process-4",
+    "ARENA_BUDGET_ENVELOPE_ID": "env-FAKE",
+    "GEMINI_API_KEY": "FAKE-in-process-5",
+    "MISTRAL_API_KEY": "FAKE-in-process-6",
+    "HF_TOKEN": "FAKE-in-process-7",
+    "HUGGING_FACE_HUB_TOKEN": "FAKE-in-process-8",
+    "RUNPOD_API_KEY": "FAKE-in-process-9",
+    "GITHUB_TOKEN": "FAKE-in-process-10",
+    "AWS_SECRET_ACCESS_KEY": "FAKE-in-process-11",
+    "HTTPS_PROXY": "http://user:FAKEpass@proxy.invalid:8080",
+    "SOME_NEW_SECRET": "FAKE-in-process-12",
+}
+
+
+def test_only_the_allow_list_reaches_the_child_environment(
     world,
     monkeypatch: pytest.MonkeyPatch,  # type: ignore[no-untyped-def]
 ) -> None:
-    for name in cli.FORBIDDEN_ENV:
-        monkeypatch.setenv(name, "FAKE-IN-PROCESS-0000")
+    for name, value in SECRETS.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("path", "C:/somewhere")  # Windows spells names in any case
     spawn = Spawn((0, CLEAN))
     world(spawn)
-    assert not set(cli.FORBIDDEN_ENV) & set(spawn.calls[0]["env"])
+    env = spawn.calls[0]["env"]
+    assert not {k.upper() for k in env} & {k.upper() for k in SECRETS}
+    assert not any("FAKE" in v for v in env.values())
+    assert {k.upper() for k in env} <= {n.upper() for n in cli.CHILD_ENV_ALLOW} | set(cli.CHILD_ENV)
+    assert env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
+
+
+def test_child_env_never_inherits_a_name_it_was_not_given() -> None:
+    env = cli.child_env({"PATH": "p", "NEW_VENDOR_TOKEN": "FAKE", "claude_config_dir": "c"})
+    assert env["PATH"] == "p" and env["claude_config_dir"] == "c"
+    assert "NEW_VENDOR_TOKEN" not in env
 
 
 # ---- the init event decides validity -------------------------------------------------------
