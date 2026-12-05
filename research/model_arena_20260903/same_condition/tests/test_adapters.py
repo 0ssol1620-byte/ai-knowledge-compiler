@@ -122,13 +122,10 @@ def test_no_credential_no_call(rid: str, tmp_path: Path, no_socket: None) -> Non
     ],
 )
 def test_adapters_refuse_alias_and_unpinned_ids_before_any_request(
-    rid: str, model: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    rid: str, model: str, tmp_path: Path
 ) -> None:
     calls: list[int] = []
-    with dry_run.fake_world():
-        monkeypatch.setattr(
-            "benchmark.runners.vlm.post_bytes", lambda *a, **k: calls.append(1) or (200, "", b"")
-        )
+    with dry_run.fake_world(lambda *a, **k: calls.append(1) or (200, "", b"")):
         plan = make_plan(tmp_path, rid)
         plan["candidate"]["model_id"] = model
         with pytest.raises(RunnerUnavailable):
@@ -170,45 +167,38 @@ def run_execute(tmp_path: Path, rid: str, cap: float = 10.0, **over: Any) -> dic
 
 
 def test_the_prepaid_ledger_reserves_before_the_call_and_refuses_at_the_cap(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     calls: list[int] = []
-    with dry_run.fake_world():
-        monkeypatch.setattr(
-            "benchmark.runners.vlm.post_bytes", lambda *a, **k: calls.append(1) or (200, "", b"")
-        )
-        with pytest.raises(BudgetExceeded):
-            run_execute(tmp_path, "claude_sonnet_5_5", cap=0.01)
+    wire = lambda *a, **k: calls.append(1) or (200, "", b"")  # noqa: E731
+    with dry_run.fake_world(wire), pytest.raises(BudgetExceeded):
+        run_execute(tmp_path, "claude_sonnet_5_5", cap=0.01)
     assert calls == []
     assert not (tmp_path / "ledger.jsonl").exists()
 
 
-def wire_of(monkeypatch: pytest.MonkeyPatch, status: int, body: dict[str, Any]) -> list[int]:
+def wire_of(status: int, body: dict[str, Any]) -> tuple[Any, list[int]]:
     calls: list[int] = []
 
     def wire(config: Any, request: bytes, headers: dict[str, str], **_: Any):  # type: ignore[no-untyped-def]
         calls.append(1)
         return status, "application/json", json.dumps(body).encode()
 
-    monkeypatch.setattr("benchmark.runners.vlm.post_bytes", wire)
-    return calls
+    return wire, calls
 
 
-def test_a_claude_refusal_is_semantic_billed_and_never_retried(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    with dry_run.fake_world():
-        calls = wire_of(
-            monkeypatch,
-            200,
-            {
-                "type": "message",
-                "model": "claude-sonnet-5-5",
-                "stop_reason": "refusal",
-                "content": [],
-                "usage": {"input_tokens": 1500, "output_tokens": 10},
-            },
-        )
+def test_a_claude_refusal_is_semantic_billed_and_never_retried(tmp_path: Path) -> None:
+    wire, calls = wire_of(
+        200,
+        {
+            "type": "message",
+            "model": "claude-sonnet-5-5",
+            "stop_reason": "refusal",
+            "content": [],
+            "usage": {"input_tokens": 1500, "output_tokens": 10},
+        },
+    )
+    with dry_run.fake_world(wire):
         out = run_execute(tmp_path, "claude_sonnet_5_5")
     assert out["semantic"] == {"model_refusal": 1} and out["operational"] == {}
     assert len(calls) == 1
@@ -221,26 +211,23 @@ def test_persistent_overload_is_operational_and_costs_nothing(
     from benchmark.runners import anthropic_messages as am
 
     monkeypatch.setattr(am, "RETRY_DELAYS", (0.0, 0.0))
-    with dry_run.fake_world():
-        calls = wire_of(monkeypatch, 529, {"type": "error"})
+    wire, calls = wire_of(529, {"type": "error"})
+    with dry_run.fake_world(wire):
         out = run_execute(tmp_path, "claude_sonnet_5_5")
     assert out["operational"] == {"provider_unavailable_exhausted": 1} and out["semantic"] == {}
     assert len(calls) == 3 and out["usd"] == 0.0
 
 
-def test_a_gemini_decline_is_a_semantic_failure_not_an_outage(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    with dry_run.fake_world():
-        wire_of(
-            monkeypatch,
-            200,
-            {
-                "modelVersion": "gemini-4-hydrogen",
-                "candidates": [{"finishReason": "RECITATION"}],
-                "usageMetadata": {"promptTokenCount": 1100, "candidatesTokenCount": 0},
-            },
-        )
+def test_a_gemini_decline_is_a_semantic_failure_not_an_outage(tmp_path: Path) -> None:
+    wire, _ = wire_of(
+        200,
+        {
+            "modelVersion": "gemini-4-hydrogen",
+            "candidates": [{"finishReason": "RECITATION"}],
+            "usageMetadata": {"promptTokenCount": 1100, "candidatesTokenCount": 0},
+        },
+    )
+    with dry_run.fake_world(wire):
         out = run_execute(tmp_path, "gemini_4_hydrogen")
     assert out["semantic"] == {"finish_reason_not_stop": 1} and out["operational"] == {}
 

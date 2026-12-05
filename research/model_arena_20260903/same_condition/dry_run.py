@@ -112,12 +112,14 @@ def _fake_wire(
 
 
 @contextlib.contextmanager
-def fake_world() -> Iterator[None]:
-    """Fake keys and the fake wire; nothing else is touched, and both are undone on exit."""
+def fake_world(wire: Any = None) -> Iterator[None]:
+    """Fake keys and a fake wire (the default answers like the providers); nothing else is
+    touched, and everything is undone on exit."""
+    wire = wire or _fake_wire
     with (
         mock.patch.dict(os.environ, FAKE_KEYS),
-        mock.patch.object(vlm, "post_bytes", _fake_wire),
-        mock.patch.object(base, "post_bytes", _fake_wire),
+        mock.patch.object(vlm, "post_bytes", wire),
+        mock.patch.object(base, "post_bytes", wire),
     ):
         yield
 
