@@ -66,20 +66,48 @@ def same_condition_key(arms: list[dict[str, Any]]) -> str:
     return "sha256:" + hashlib.sha256(uniq.pop().encode()).hexdigest()
 
 
-def pin_errors(cand: dict[str, Any], cond: dict[str, Any]) -> list[str]:
-    """Pins a run must carry before it may execute or be receipted."""
+# A REPLAY_OF_FROZEN receipt describes a run that did not capture every pin. It may name those
+# pins in ``legacy_unpinned`` and write this sentinel where the schema wants a digest; nothing
+# else may carry it, and such a receipt is never activation-eligible.
+UNRECORDED_SHA = "sha256:" + "0" * 64
+LEGACY_PINS = frozenset(
+    {
+        "model_revision",
+        "image_digest",
+        "render",
+        "prompt",
+        "schema",
+        "normaliser",
+        "evaluator",
+        "input_mode",
+        "price_snapshot",
+        "licences",
+        "failure_classification",
+    }
+)
+
+
+def pin_errors(
+    cand: dict[str, Any], cond: dict[str, Any], legacy: frozenset[str] = frozenset()
+) -> list[str]:
+    """Pins a run must carry before it may execute or be receipted. ``legacy`` (REPLAY only)
+    names the pins the original run did not capture; those, and only those, are not demanded."""
     e: list[str] = []
     kind, rev, rt = cand["provider_kind"], cand["revision"], cand["runtime"]
     if ALIAS.search(rev) or ALIAS.search(cand["model_id"]):
         e.append("model id or revision is an alias, not a pin")
     if kind == "self_hosted":
-        if not HEX_REVISION.fullmatch(rev):
+        if not HEX_REVISION.fullmatch(rev) and "model_revision" not in legacy:
             e.append("self_hosted revision must be 40-64 hex")
-        if rt["image_digest"] is None:
+        if rt["image_digest"] is None and "image_digest" not in legacy:
             e.append("self_hosted requires runtime.image_digest")
     if kind == "hosted_api" and not cand.get("api_version"):
         e.append("hosted_api requires api_version")
-    if cond["input_mode"] == "page_image_png" and not (cond.get("render") or {}).get("spec_sha256"):
+    if (
+        cond["input_mode"] == "page_image_png"
+        and not (cond.get("render") or {}).get("spec_sha256")
+        and "render" not in legacy
+    ):
         e.append("page-image input requires conditions.render.spec_sha256")
     basis = cond["price_snapshot"]["basis"]
     if kind == "subscription" and basis != "unpriced_subscription":
@@ -105,7 +133,13 @@ def float_errors(node: Any, path: str = "") -> list[str]:
 
 def _arm_semantics(doc: dict[str, Any]) -> list[str]:
     cand, cond, corp, res = doc["candidate"], doc["conditions"], doc["corpus"], doc["results"]
-    e = pin_errors(cand, cond)
+    replay = doc["run_status"] == "REPLAY_OF_FROZEN"
+    legacy = frozenset(doc.get("legacy_unpinned", [])) if replay else frozenset()
+    e = pin_errors(cand, cond, legacy)
+    if replay and not legacy <= LEGACY_PINS:
+        e.append("legacy_unpinned names an unknown pin: " + ",".join(sorted(legacy - LEGACY_PINS)))
+    if UNRECORDED_SHA in json.dumps(cond) and not replay:
+        e.append("the unrecorded-pin sentinel is only allowed on a REPLAY_OF_FROZEN receipt")
     basis = cond["price_snapshot"]["basis"]
     if basis == "unpriced_subscription" and res["cost"]["usd_per_trusted_page"] is not None:
         e.append("an unpriced arm cannot report a cost per trusted page")
