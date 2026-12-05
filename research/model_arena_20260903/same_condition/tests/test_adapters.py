@@ -324,3 +324,9 @@ def test_usage_of_a_refusal_is_read_from_the_stored_raw_bytes() -> None:
     assert adapters._raw_usage(row) == {"input_tokens": 10, "output_tokens": 1}
     row["receipt"]["http_status"] = 529
     assert adapters._raw_usage(row) == {}
+
+
+def test_the_exhaustion_reason_is_the_hosted_stage_one() -> None:
+    from benchmark.runners import anthropic_messages as am
+
+    assert am.EXHAUSTED == hosted.EXHAUSTED
