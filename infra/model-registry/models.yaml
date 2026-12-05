@@ -724,8 +724,10 @@ releases:
   # Hugging Face API revision JSON on 2026-11-17 (receipts/WO-D10-0C/web), no
   # weights downloaded. Evaluation-only, zero traffic.
   - provider_key: ovisocr3
-    # Intake row: model_ovisocr3. Does not replace ovisocr2; the snapshot is the
-    # LICENSE at the pin, byte-identical to OvisOCR2's.
+    # Arena slot C7. Does not replace ovisocr2. The snapshot is the LICENSE at the
+    # pin (Apache License 2.0 text, byte-identical to OvisOCR2's); weights terms
+    # are not code terms, training data is not disclosed, and nothing here says
+    # the weights may serve production.
     upstream_id: ATH-MaaS/OvisOCR3
     upstream_revision: "5b252386ba615bd464a5a26597560eaba87dae5c"
     public_discovery:
@@ -889,6 +891,74 @@ releases:
     rollout:
       traffic_percent: 0
       fallback_recipe: knowledge_standard_v1
+  # --- WO-RTR-7 (2026-12-06): Arena SC-1 rows. Registry discovery is not a licence
+  # and not a route: every row below is zero traffic and candidate/unverified.
+  # Intake rows with the four licence axes: docs/ip/TECHNOLOGY_INTAKE_REGISTER.yaml
+  # `arena_intake`; page bytes + sha256: receipts/WO-RTR-7/SHA256SUMS.txt.
+  - provider_key: gemini_4_hydrogen
+    # Arena hosted arm H2. A hosted model has no repository revision, so
+    # upstream_revision stays null and the exact id is pinned (model page lists
+    # `gemini-4-hydrogen` as Stable). Paid tier only. Snapshot = Gemini API
+    # Additional Terms (effective 2026-03-23), raw bytes in WO-RTR-7. No weights,
+    # code or dataset is distributed; the hosted terms are the only licence here
+    # and they are read for evaluation, not for production. Intake row:
+    # hosted_google_gemini. The key is a founder-held secret: only its name,
+    # GEMINI_API_KEY, appears anywhere.
+    upstream_id: google/gemini-api
+    upstream_revision: null
+    provider_model_id: gemini-4-hydrogen
+    credential_env_name: GEMINI_API_KEY
+    model_size: provider_managed
+    weight_dtype: provider_managed
+    quantization: provider_managed
+    licenses:
+      weight_license: not_distributed
+      code_license: not_distributed
+      dataset_license: not_applicable_customer_content
+      runtime_license: hosted_api_terms_evaluation_only
+      license_snapshot_sha256: "sha256:3c5a5ed75bfbb6095e1db553fc5ac12c2f378896b41fc18e9897573ca5001afe"
+    runtime:
+      engine: external_api
+      version: null
+      image_digest: null
+    claimed_languages: [multilingual]
+    internal_validation:
+      corpus: d10-screen-v1
+      status: external_opt_in_unverified
+    rollout:
+      traffic_percent: 0
+      fallback_recipe: review
+  - provider_key: claude_sonnet_5_5
+    # Arena hosted arm H3. The Anthropic page lists the API id `claude-sonnet-5-5`
+    # and the same string as its alias: no dated snapshot id exists on the page,
+    # so the id actually served is taken from the first response, not assumed.
+    # Snapshot = Commercial Terms of Service (effective 2025-06-17), raw bytes in
+    # WO-RTR-7. Intake row: hosted_anthropic_claude. Key name: ANTHROPIC_API_KEY
+    # (absent today; founder-typed; never in the Opus-subscription shell).
+    upstream_id: anthropic/claude-api
+    upstream_revision: null
+    provider_model_id: claude-sonnet-5-5
+    credential_env_name: ANTHROPIC_API_KEY
+    model_size: provider_managed
+    weight_dtype: provider_managed
+    quantization: provider_managed
+    licenses:
+      weight_license: not_distributed
+      code_license: not_distributed
+      dataset_license: not_applicable_customer_content
+      runtime_license: hosted_api_terms_evaluation_only
+      license_snapshot_sha256: "sha256:a1032cad77975df4a16257473bb473b485608a0c2623178bb7ba2347b13f74a7"
+    runtime:
+      engine: external_api
+      version: null
+      image_digest: null
+    claimed_languages: [multilingual]
+    internal_validation:
+      corpus: d10-screen-v1
+      status: external_opt_in_unverified
+    rollout:
+      traffic_percent: 0
+      fallback_recipe: review
   - provider_key: qwen3_embedding_0_6b
     upstream_id: Qwen/Qwen3-Embedding-0.6B
     upstream_revision: null
