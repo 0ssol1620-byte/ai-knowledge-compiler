@@ -167,10 +167,18 @@ def _rank_key(cell: dict[str, Any]) -> tuple[float, float, float, float]:
     )
 
 
-def build_report(records: list[dict[str, Any]], *, incumbent: str) -> dict[str, Any]:
+def build_report(
+    records: list[dict[str, Any]], *, incumbent: str, require_same_pages: bool = True
+) -> dict[str, Any]:
+    """``require_same_pages`` (default): within a stratum every candidate must have answered
+    exactly the incumbent's pages (the largest candidate's when the incumbent has none there);
+    anything else is a ValueError, because a candidate that reported only its easy pages is not
+    comparable and would otherwise outrank the incumbent. ``False`` keeps the pre-RTR-8
+    behaviour for tests that exercise failure accounting on ragged fixtures."""
     grouped: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     seen: set[tuple[str, str, str, str]] = set()
     gold_n: dict[tuple[str, str, str], int] = {}
+    coverage: dict[str, dict[str, set[tuple[str, str]]]] = defaultdict(lambda: defaultdict(set))
     for r in records:
         _validate(r)
         # At-least-once delivery: a page counted twice would weigh twice in every rate.
@@ -184,6 +192,20 @@ def build_report(records: list[dict[str, Any]], *, incumbent: str) -> dict[str, 
         if gold_n.setdefault(page, r["critical"]["n"]) != r["critical"]["n"]:
             raise ValueError(f"critical n {r['critical']['n']} != {gold_n[page]} for {page}")
         grouped[r["stratum"]][r["candidate_id"]].append(r)
+        coverage[r["stratum"]][r["candidate_id"]].add((r["doc_id"], r["page_id"]))
+
+    # Same condition: every candidate of a stratum answered the same pages. A candidate with
+    # fewer (or other) pages is not comparable to the incumbent, and a candidate that only
+    # reported its easy pages would otherwise outrank it (WO-RTR-6 review N2).
+    for stratum, by_candidate in sorted(coverage.items() if require_same_pages else []):
+        reference = by_candidate.get(incumbent) or max(by_candidate.values(), key=len)
+        for candidate, pages in sorted(by_candidate.items()):
+            if pages != reference:
+                raise ValueError(
+                    f"stratum {stratum!r}: candidate {candidate!r} covers different pages "
+                    f"than the reference ({len(reference - pages)} missing, "
+                    f"{len(pages - reference)} extra); not comparable"
+                )
 
     strata: dict[str, Any] = {}
     ranked: dict[str, list[str]] = {}

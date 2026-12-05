@@ -6,10 +6,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 
-import os  # noqa: E402
-import re  # noqa: E402
+import os
+import re
 
-import pytest  # noqa: E402
+import pytest
 
 _CREDENTIAL = re.compile(r"(_API_KEY|_TOKEN|_SECRET|_PASSWORD)$", re.IGNORECASE)
 

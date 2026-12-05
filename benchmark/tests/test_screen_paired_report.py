@@ -7,6 +7,7 @@ from typing import Any
 
 from akc_absorption.metrics import _SplitMix64
 
+from benchmark.screen import paired_report
 from benchmark.screen.paired_report import INSUFFICIENT, build_report
 from benchmark.w6.v2.grading import wilson_interval
 
@@ -42,6 +43,11 @@ def rec(
     }
 
 
+def build_ragged(recs: list[dict[str, Any]], **kw: Any) -> dict[str, Any]:
+    """The failure-accounting tests below use fixtures whose candidates cover different pages."""
+    return paired_report.build_report(recs, require_same_pages=False, **kw)
+
+
 def docs(stratum: str, cand: str, k: int = 5, **kw: Any) -> list[dict[str, Any]]:
     return [rec(stratum, cand, f"{stratum}{i}", **kw) for i in range(k)]
 
@@ -50,7 +56,7 @@ class PairedReportTest(unittest.TestCase):
     def test_disqualifying_error_beats_better_average(self) -> None:
         recs = docs("s", "inc", exact=1, cer=0.3) + docs("s", "cand", exact=2, cer=0.01)
         recs[-1]["critical"]["accepted_errors"] = 1
-        r = build_report(recs, incumbent="inc")
+        r = build_ragged(recs, incumbent="inc")
         self.assertEqual(r["routes"]["s"]["primary"], "inc")
         self.assertIn("accepted_critical_errors=1", r["strata"]["s"]["rejected"]["cand"])
 
@@ -59,7 +65,7 @@ class PairedReportTest(unittest.TestCase):
         for s in ("b", "c"):
             recs += docs(s, "inc", exact=2) + docs(s, "x", exact=1) + docs(s, "y", exact=1)
         recs += docs("a", "inc", exact=1) + docs("a", "x", exact=1) + docs("a", "y", exact=2)
-        r = build_report(recs, incumbent="inc")
+        r = build_ragged(recs, incumbent="inc")
         self.assertEqual(r["routes"]["a"]["primary"], "y")
         for s in ("b", "c"):
             self.assertEqual(r["routes"][s]["primary"], "inc")
@@ -69,20 +75,20 @@ class PairedReportTest(unittest.TestCase):
         recs = docs("s", "inc", exact=2)
         for c in ("p", "q", "r", "t"):
             recs += docs("s", c, exact=1)
-        route = build_report(recs, incumbent="inc")["routes"]["s"]
+        route = build_ragged(recs, incumbent="inc")["routes"]["s"]
         self.assertIsInstance(route["primary"], str)
         self.assertEqual(len(route["alternatives"]), 2)
 
     def test_empty_critical_is_insufficient_not_zero(self) -> None:
         recs = docs("s", "inc", n=0, exact=0) + docs("t", "inc", exact=2)
-        r = build_report(recs, incumbent="inc")
+        r = build_ragged(recs, incumbent="inc")
         self.assertEqual(r["strata"]["s"]["cells"]["inc"]["critical_exact_rate"], INSUFFICIENT)
         self.assertIsNone(r["routes"]["s"]["primary"])
         self.assertEqual(r["summary"]["inc"]["strata_insufficient"], ["s"])
 
     def test_worst_stratum_shown_beside_macro(self) -> None:
         recs = docs("good", "inc", exact=2) + docs("bad", "inc", exact=1)
-        s = build_report(recs, incumbent="inc")["summary"]["inc"]
+        s = build_ragged(recs, incumbent="inc")["summary"]["inc"]
         self.assertEqual(s["worst_stratum"], "bad")
         self.assertEqual(s["worst_stratum_critical_exact_rate"], 0.5)
         self.assertEqual(s["macro_critical_exact_rate"], 0.75)
@@ -90,7 +96,7 @@ class PairedReportTest(unittest.TestCase):
     def test_failure_counted_and_unknown_cost_not_invented(self) -> None:
         recs = docs("s", "inc") + docs("s", "c", k=4)
         recs.append(rec("s", "c", "s9", exact=0, fail=("provider_unavailable",), cost=None))
-        cell = build_report(recs, incumbent="inc")["strata"]["s"]["cells"]["c"]
+        cell = build_ragged(recs, incumbent="inc")["strata"]["s"]["cells"]["c"]
         self.assertEqual(cell["failures"], 1)
         self.assertIsNone(cell["cost_per_accepted_page_usd"])
 
@@ -100,7 +106,7 @@ class PairedReportTest(unittest.TestCase):
         recs = [*docs("s", "inc", k=10, exact=1, n=2), rec("s", "c", "s0")]
         recs += [rec("s", "c", f"s{i}", exact=0, fail=f, cost=None) for i in range(1, 10)]
         recs += [rec("s", "dead", "s0", exact=0, fail=("contract_failed",), cost=None)]
-        r = build_report(recs, incumbent="inc")
+        r = build_ragged(recs, incumbent="inc")
         self.assertEqual(r["routes"]["s"]["primary"], "inc")
         self.assertAlmostEqual(r["strata"]["s"]["cells"]["c"]["critical_exact_rate"], 0.1)
         self.assertNotIn("dead", r["routes"]["s"]["alternatives"])
@@ -109,14 +115,14 @@ class PairedReportTest(unittest.TestCase):
         for i in range(1, 10):
             recs[10 + i]["critical"]["n"] = 0
         with self.assertRaises(ValueError):
-            build_report(recs, incumbent="inc")
+            build_ragged(recs, incumbent="inc")
 
     def test_summary_worst_stratum_counts_failed_pages(self) -> None:
         f = ("provider_unavailable",)
         recs = docs("a", "c", k=10, exact=1)
         recs += [rec("b", "c", "ok")]
         recs += [rec("b", "c", f"f{i}", exact=0, fail=f, cost=None) for i in range(9)]
-        c = build_report(recs, incumbent="inc")["summary"]["c"]
+        c = build_ragged(recs, incumbent="inc")["summary"]["c"]
         self.assertEqual(c["worst_stratum"], "b")
         self.assertAlmostEqual(c["worst_stratum_critical_exact_rate"], 0.1)
         # Failures written with n=0 where another candidate records the gold n=2: refused.
@@ -124,14 +130,14 @@ class PairedReportTest(unittest.TestCase):
             r["critical"]["n"] = 0
         recs += [rec("b", "inc", f"f{i}", exact=0) for i in range(9)]
         with self.assertRaises(ValueError):
-            build_report(recs, incumbent="inc")
+            build_ragged(recs, incumbent="inc")
 
     def test_fully_failed_stratum_is_worst_not_hidden(self) -> None:
         f = ("provider_unavailable",)
         for fn in (2, 0):
             recs = docs("a", "c", k=10)
             recs += [rec("b", "c", f"f{i}", n=fn, exact=0, fail=f, cost=None) for i in range(10)]
-            c = build_report(recs, incumbent="inc")["summary"]["c"]
+            c = build_ragged(recs, incumbent="inc")["summary"]["c"]
             self.assertEqual(
                 (c["worst_stratum"], c["worst_stratum_critical_exact_rate"]), ("b", 0.0)
             )
@@ -140,23 +146,23 @@ class PairedReportTest(unittest.TestCase):
         # Accepted pages without critical fields do not hide the failed ones.
         recs = docs("a", "c", k=10) + [rec("b", "c", f"ok{i}", n=0, exact=0) for i in range(5)]
         recs += [rec("b", "c", f"f{i}", exact=0, fail=f, cost=None) for i in range(5)]
-        c = build_report(recs, incumbent="inc")["summary"]["c"]
+        c = build_ragged(recs, incumbent="inc")["summary"]["c"]
         self.assertEqual((c["worst_stratum"], c["worst_stratum_critical_exact_rate"]), ("b", 0.0))
 
     def test_failing_a_bad_page_does_not_raise_the_rate(self) -> None:
         # Page x is accepted but 0/5 exact; failing it must not look better than reading it.
         recs = [rec("s", "c", "ok"), rec("s", "c", "x", n=5, exact=0)]
         key = "critical_exact_rate"
-        before = build_report(recs, incumbent="c")["strata"]["s"]["cells"]["c"][key]
+        before = build_ragged(recs, incumbent="c")["strata"]["s"]["cells"]["c"][key]
         recs[1]["hard_failures"] = ["provider_unavailable"]
-        after = build_report(recs, incumbent="c")["strata"]["s"]["cells"]["c"][key]
+        after = build_ragged(recs, incumbent="c")["strata"]["s"]["cells"]["c"][key]
         self.assertLessEqual(after, before)
 
     def test_cell_critical_rate_and_ci_count_failed_pages(self) -> None:
         f = ("provider_unavailable",)
 
         def stratum(recs: list[dict[str, Any]]) -> dict[str, Any]:
-            out: dict[str, Any] = build_report(recs, incumbent="c")["strata"]["s"]
+            out: dict[str, Any] = build_ragged(recs, incumbent="c")["strata"]["s"]
             return out
 
         # A1: failing the 0/5 page must not lift the field rate or its Wilson upper bound.
@@ -180,7 +186,7 @@ class PairedReportTest(unittest.TestCase):
         recs = [rec("s", "inc", f"d{i}", n=10, exact=9) for i in range(10)]
         recs += [rec("s", "c", "d0", n=10, exact=10)]
         recs += [rec("s", "c", f"d{i}", n=10, exact=0, fail=f) for i in range(1, 10)]
-        rep = build_report(recs, incumbent="inc")
+        rep = build_ragged(recs, incumbent="inc")
         cells = rep["strata"]["s"]["cells"]
         self.assertEqual((cells["c"]["critical_exact"], cells["c"]["critical_n"]), (10, 100))
         self.assertAlmostEqual(cells["c"]["critical_exact_rate"], 0.1)
@@ -190,7 +196,7 @@ class PairedReportTest(unittest.TestCase):
         for r in recs[11:]:
             r["critical"]["n"] = 0
         with self.assertRaises(ValueError):
-            build_report(recs, incumbent="inc")
+            build_ragged(recs, incumbent="inc")
         # Failed pages carrying critical n never make an accepted-n-less cell eligible.
         recs = [rec("s", "c", "ok", n=0, exact=0), rec("s", "c", "f", exact=0, fail=f)]
         self.assertEqual(stratum(recs)["rejected"]["c"], INSUFFICIENT)
@@ -200,12 +206,12 @@ class PairedReportTest(unittest.TestCase):
         base = [rec("a", "inc", "d1", exact=0, cer=0.5), rec("a", "c", "d1", exact=0, cer=0.6)]
         plus = base + [rec("a", "c", f"f{i}", exact=0, cer=0.0, fail=f) for i in range(3)]
         for recs in (base, plus):
-            self.assertEqual(build_report(recs, incumbent="inc")["routes"]["a"]["primary"], "inc")
+            self.assertEqual(build_ragged(recs, incumbent="inc")["routes"]["a"]["primary"], "inc")
 
     def test_out_of_range_critical_counts_refused(self) -> None:
         for n, exact in ((2, 3), (2, -1), (-1, 0)):
             with self.assertRaises(ValueError):
-                build_report([rec("s", "c", "d", n=n, exact=exact)], incumbent="c")
+                build_ragged([rec("s", "c", "d", n=n, exact=exact)], incumbent="c")
 
     def test_fuzz_malformed_records_fail_closed_with_value_error(self) -> None:
         """Any malformed field is refused with ValueError; nothing else leaks, and
@@ -244,7 +250,7 @@ class PairedReportTest(unittest.TestCase):
                 else:
                     holder[leaf] = copy.deepcopy(odd[g.below(len(odd))])
             try:
-                out = build_report([r, rec("s", "c", "e")], incumbent="c")
+                out = build_ragged([r, rec("s", "c", "e")], incumbent="c")
             except ValueError:
                 continue
             for st in out["strata"].values():
@@ -288,7 +294,7 @@ class PairedReportTest(unittest.TestCase):
                 bad = copy.deepcopy(recs)
                 bad[shared[g.below(len(shared))]]["critical"]["n"] += 1 + g.below(3)
                 with self.assertRaises(ValueError):
-                    build_report(bad, incumbent="inc")
+                    build_ragged(bad, incumbent="inc")
             ok = [i for i, r in enumerate(recs) if not r["hard_failures"]]
             if not ok:
                 continue
@@ -307,7 +313,7 @@ class PairedReportTest(unittest.TestCase):
                 new["page_id"], new["hard_failures"] = f"new-{k}", ["provider_unavailable"]
                 new["metrics"]["cer"] = g.below(1000) / 1000
                 worse.append(new)
-            b, a = build_report(recs, incumbent="inc"), build_report(worse, incumbent="inc")
+            b, a = build_ragged(recs, incumbent="inc"), build_ragged(worse, incumbent="inc")
             ctx = (recs, worse)
             for s in strata_b:
                 cell_b, cell_a = b["strata"][s]["cells"].get(c), a["strata"][s]["cells"].get(c)
@@ -376,7 +382,7 @@ class PairedReportTest(unittest.TestCase):
         # (c 2/10, inc 9/10), the primary is chosen on it, and the summary repeats it.
         recs = [rec("s", "c", "p1", n=1, exact=1), rec("s", "c", "p2", n=9, exact=1)]
         recs += [rec("s", "inc", "p1", n=1, exact=0), rec("s", "inc", "p2", n=9, exact=9)]
-        rep = build_report(recs, incumbent="inc")
+        rep = build_ragged(recs, incumbent="inc")
         cells = rep["strata"]["s"]["cells"]
         self.assertEqual(rep["routes"]["s"]["primary"], "inc")
         self.assertEqual((cells["c"]["critical_exact"], cells["c"]["critical_n"]), (2, 10))
@@ -391,14 +397,14 @@ class PairedReportTest(unittest.TestCase):
         # C1: one field right of 101 never beats 99 of 101, however the pages split.
         recs = [rec("s", "c", "p1", n=1, exact=1), rec("s", "c", "p2", n=100, exact=0)]
         recs += [rec("s", "inc", "p1", n=1, exact=0), rec("s", "inc", "p2", n=100, exact=99)]
-        rep = build_report(recs, incumbent="inc")
+        rep = build_ragged(recs, incumbent="inc")
         cells = rep["strata"]["s"]["cells"]
         self.assertEqual(rep["routes"]["s"]["primary"], "inc")
         self.assertAlmostEqual(cells["c"]["critical_exact_rate"], 1 / 101)
         self.assertAlmostEqual(cells["inc"]["critical_exact_rate"], 99 / 101)
         # B2: an all-failed cell is 0.0 over its gold critical field count.
         recs = [rec("s", "c", f"f{i}", n=5, exact=0, fail=f) for i in range(3)]
-        cell = build_report(recs, incumbent="c")["strata"]["s"]["cells"]["c"]
+        cell = build_ragged(recs, incumbent="c")["strata"]["s"]["cells"]["c"]
         self.assertEqual(
             (cell["critical_n"], cell["critical_exact_rate"], cell["critical_exact_ci"]),
             (15, 0.0, wilson_interval(0, 15)),
@@ -408,21 +414,50 @@ class PairedReportTest(unittest.TestCase):
         small = rec("s", "c", "small", n=1, exact=0, fail=f)
         for r in (*big, small):
             r["page_id"] = "p1"
-        cell = build_report([*big, small], incumbent="inc")["strata"]["s"]["cells"]["c"]
+        cell = build_ragged([*big, small], incumbent="inc")["strata"]["s"]["cells"]["c"]
         self.assertEqual((cell["critical_exact"], cell["critical_n"]), (40, 41))
         self.assertAlmostEqual(cell["critical_exact_rate"], 40 / 41)
 
     def test_duplicate_page_record_refused(self) -> None:
         recs = [rec("s", "c", "p1"), rec("s", "c", "p2", exact=0)]
         with self.assertRaises(ValueError):
-            build_report([*recs, copy.deepcopy(recs[0])], incumbent="c")
+            build_ragged([*recs, copy.deepcopy(recs[0])], incumbent="c")
         # The same page under another candidate or stratum is not a duplicate.
-        build_report([*recs, rec("s", "inc", "p1"), rec("t", "c", "p1")], incumbent="c")
+        build_ragged([*recs, rec("s", "inc", "p1"), rec("t", "c", "p1")], incumbent="c")
 
     def test_pairing_counts_discordant_docs(self) -> None:
         recs = docs("s", "inc", exact=1) + docs("s", "c", exact=2)
-        p = build_report(recs, incumbent="inc")["strata"]["s"]["paired_vs_incumbent"]["c"]
+        p = build_ragged(recs, incumbent="inc")["strata"]["s"]["paired_vs_incumbent"]["c"]
         self.assertEqual((p["candidate_only_exact"], p["incumbent_only_exact"]), (5, 0))
+
+
+class CoverageTest(unittest.TestCase):
+    """RTR-6 review N2: candidates on other pages than the incumbent are refused, not ranked."""
+
+    def test_candidate_that_answered_only_its_easy_page_is_refused(self) -> None:
+        recs = docs("s", "inc", k=3, exact=1) + docs("s", "cherry", k=1, exact=2)
+        with self.assertRaisesRegex(ValueError, "cherry.*2 missing.*not comparable"):
+            build_report(recs, incumbent="inc")
+
+    def test_candidate_with_extra_pages_is_refused(self) -> None:
+        recs = docs("s", "inc", k=2) + docs("s", "wide", k=3)
+        with self.assertRaisesRegex(ValueError, "1 extra"):
+            build_report(recs, incumbent="inc")
+
+    def test_same_pages_are_accepted_and_each_stratum_is_checked_apart(self) -> None:
+        recs = (
+            docs("a", "inc", k=3, exact=1) + docs("a", "cand", k=3, exact=2) + docs("b", "inc", k=2)
+        )
+        report = build_report(recs, incumbent="inc")
+        self.assertEqual(report["routes"]["a"]["primary"], "cand")
+
+    def test_without_the_incumbent_the_candidates_must_still_agree(self) -> None:
+        with self.assertRaises(ValueError):
+            build_report(docs("s", "x", k=3) + docs("s", "y", k=2), incumbent="inc")
+
+    def test_the_refusal_is_not_taken_when_ragged_coverage_is_asked_for(self) -> None:
+        recs = docs("s", "inc", k=3) + docs("s", "cherry", k=1)
+        self.assertIn("cherry", build_ragged(recs, incumbent="inc")["strata"]["s"]["cells"])
 
 
 if __name__ == "__main__":
