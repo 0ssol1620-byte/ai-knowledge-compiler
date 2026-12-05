@@ -138,6 +138,7 @@ def execute(
     environ: Mapping[str, str] | None = None,
     providers: Mapping[str, Callable[[dict[str, Any]], Provider]] | None = None,
     now: datetime | None = None,
+    init_anchor: bool = False,
 ) -> dict[str, Any]:
     environ = os.environ if environ is None else environ
     if providers is None:
@@ -158,7 +159,7 @@ def execute(
     factory = providers.get(cand["registry_id"]) or providers.get(cand["provider_kind"])
     if factory is None:
         raise Refused(f"no provider adapter registered for {cand['registry_id']}")
-    ledger = Ledger(ledger_path, env["envelope_id"], env["cap_usd"])
+    ledger = Ledger(ledger_path, env["envelope_id"], env["cap_usd"], init_anchor=init_anchor)
     if ledger.committed_micro() + estimate_micro(plan) > ledger.cap_micro:
         raise BudgetExceeded("plan worst case does not fit under the envelope cap")
     provider = factory(plan)  # the adapter is built only after every gate passed
@@ -197,6 +198,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--envelope", type=Path)
     ap.add_argument("--ledger", type=Path)
+    ap.add_argument(
+        "--init-anchor",
+        action="store_true",
+        help="once, after a person checked the journal: create a missing tail anchor",
+    )
     a = ap.parse_args(argv)
     plan = json.loads(a.plan.read_text(encoding="utf-8"))
     errs = plan_errors(plan)
@@ -214,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return EXIT_OK if not errs else EXIT_REFUSED
     try:
-        print(json.dumps(execute(plan, a.envelope, a.ledger), indent=2))
+        print(json.dumps(execute(plan, a.envelope, a.ledger, init_anchor=a.init_anchor), indent=2))
     except Refused as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return EXIT_REFUSED

@@ -15,6 +15,29 @@ reserved again until it is settled or released. The cap check is committed + new
 
 Two writers: every mutation takes an exclusive lock file, reloads and re-verifies the journal,
 then appends one whole line with fsync. A partial or corrupt line fails closed.
+
+Tail anchor. Dropping whole trailing lines would leave a valid hash chain and UNDER-count spend,
+so after every append a sidecar ``<ledger>.tail`` (count + last chain hash, replaced atomically)
+is written. On load the journal must have at least that many entries and the entry at that
+index must carry that hash, else LedgerAnchorError. Crash rule: the journal may be exactly ONE
+entry ahead of the sidecar (killed between the append and the sidecar write); it is then
+re-anchored under the lock. Further ahead, behind, or a missing sidecar next to a non-empty
+journal all refuse; a missing sidecar is filled only by an explicit ``init_anchor=True``
+(``--init-anchor``), once, by a person who has checked the journal.
+
+OPERATOR RECOVERY (a person does these, never the runner):
+ * Stale lock. A lock file ``<ledger>.lock`` holds ``pid=<n> ts=<utc>`` of its holder. The runner
+   never breaks it (LedgerBusy). On Windows confirm the holder is dead with
+   ``tasklist /FI "PID eq <n>"`` (no line for that pid, and no python process of yours working on
+   this ledger), then delete the lock file by hand. If the pid is alive, wait.
+ * Open reservation after an aborted paid call. A reservation with no settle is still COUNTED at
+   its worst case, and its ref cannot be reserved again. Find them with ``Ledger.open_refs()``.
+   Close one with ``Ledger.release(ref, reason=...)``: with no ``actual`` it books the reservation's
+   UPPER BOUND as spent (the call may have been billed); pass ``actual=`` only with a measured
+   figure from the provider's own billing. A paid release never books 0; only the 0 USD
+   subscription arm may release at 0.
+ * Anchor refusal. Truncation, a restored old sidecar or an old journal: stop, find out why,
+   restore the journal from its backup; do not edit the sidecar to make it load.
 """
 
 from __future__ import annotations
@@ -49,6 +72,10 @@ class SettlementExceeded(BudgetExceeded):
     recorded (truthfully); the run stops. The reservation is never raised after the fact."""
 
 
+class LedgerAnchorError(BudgetExceeded):
+    """The journal is shorter than, or differs from, what the tail anchor recorded."""
+
+
 class LedgerBusy(BudgetExceeded):
     """Another writer holds the journal lock. Fail closed; never break a lock."""
 
@@ -76,14 +103,18 @@ def micro_to_usd(micro: int) -> float:
 
 
 class Ledger:
-    def __init__(self, path: Path, envelope_id: str, cap_usd: object) -> None:
+    def __init__(
+        self, path: Path, envelope_id: str, cap_usd: object, *, init_anchor: bool = False
+    ) -> None:
         self.path, self.envelope_id = Path(path), envelope_id
         self.cap_micro = usd_to_micro(cap_usd, what="cap")
         if self.cap_micro <= 0:
             raise InvalidAmount("cap must be positive")
         self.cap = micro_to_usd(self.cap_micro)
         self.events: list[dict[str, Any]] = []
-        self._reload()
+        self._init_anchor = init_anchor
+        with self._exclusive():  # loads, verifies the chain and the tail anchor
+            pass
 
     # -- journal -------------------------------------------------------------------------------
 
@@ -111,6 +142,55 @@ class Ledger:
                 raise ValueError("ledger hash chain broken; refusing to append")
             prev = ev["sha"]
 
+    @property
+    def _tail(self) -> Path:
+        return self.path.with_name(self.path.name + ".tail")
+
+    def _write_anchor(self) -> None:
+        body = json.dumps({"count": len(self.events), "sha": self.events[-1]["sha"]})
+        tmp = self._tail.with_name(self._tail.name + ".tmp")
+        with tmp.open("wb") as fh:
+            fh.write(body.encode("utf-8"))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, self._tail)  # atomic: a reader sees the old or the new anchor, never half
+
+    def _check_anchor(self) -> None:
+        """Called under the lock after a verified reload."""
+        n = len(self.events)
+        if not self._tail.exists():
+            if n == 0:
+                return
+            if not self._init_anchor:
+                raise LedgerAnchorError(
+                    "ledger has entries but no tail anchor; a person checks the journal, "
+                    "then runs once with --init-anchor"
+                )
+            self._write_anchor()
+            return
+        try:
+            anchor = json.loads(self._tail.read_text(encoding="utf-8"))
+            count, sha = anchor["count"], anchor["sha"]
+            ok = isinstance(count, int) and not isinstance(count, bool) and count >= 1
+        except (ValueError, KeyError, TypeError):
+            ok = False
+        if not ok:
+            raise LedgerAnchorError("the tail anchor is unreadable")
+        if n < count:
+            raise LedgerAnchorError(
+                f"ledger has {n} entries but the anchor recorded {count}: trailing lines are gone"
+            )
+        if n > count + 1:
+            raise LedgerAnchorError(
+                f"ledger has {n} entries, the anchor only {count}: not a one-entry crash gap"
+            )
+        if self.events[count - 1]["sha"] != sha:
+            raise LedgerAnchorError(
+                "the ledger entry at the anchored index is not the anchored one"
+            )
+        if n == count + 1:
+            self._write_anchor()  # killed between the append and the sidecar write: re-anchor
+
     @contextmanager
     def _exclusive(self) -> Iterator[None]:
         lock = self.path.with_name(self.path.name + ".lock")
@@ -125,8 +205,11 @@ class Ledger:
                     raise LedgerBusy("the ledger is locked by another writer") from None
                 time.sleep(0.02)
         try:
+            holder = f"pid={os.getpid()} ts={datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}\n"
+            os.write(fd, holder.encode("ascii"))
             os.close(fd)
             self._reload()  # what another writer appended since this instance last looked
+            self._check_anchor()
             yield
         finally:
             lock.unlink(missing_ok=True)
@@ -150,6 +233,7 @@ class Ledger:
             fh.flush()
             os.fsync(fh.fileno())
         self.events.append(ev)
+        self._write_anchor()
 
     # -- accounting ----------------------------------------------------------------------------
 
@@ -217,13 +301,23 @@ class Ledger:
                 )
             self._append("settle", ref, micro, res_id=entry["seq"])
 
-    def release(self, ref: str, *, reason: str) -> None:
-        """Close an open reservation with 0: an explicit decision that nothing was spent."""
+    def release(self, ref: str, *, reason: str, actual: object = None) -> None:
+        """Close an open reservation without a provider result. A PAID reservation is booked at
+        its upper bound (the call may have been billed) unless the caller passes a measured
+        ``actual``; 0 is accepted only for a reservation that was itself 0 (subscription arm)."""
         if not reason.strip():
             raise ValueError("a release names its reason")
+        measured = None if actual is None else usd_to_micro(actual, round_up=True, what="release")
         with self._exclusive():
             entry = self._open_entry(ref)
-            self._append("release", ref, 0, res_id=entry["seq"], reason=reason)
+            reserved = entry["usd_micro"]
+            micro = reserved if measured is None else measured
+            if micro == 0 and reserved > 0:
+                raise InvalidAmount("a paid reservation is never released at 0 USD")
+            if micro > reserved:
+                self._append("overrun", ref, micro, res_id=entry["seq"], reserved=reserved)
+                raise SettlementExceeded(f"release {ref}: actual is above the reserved amount")
+            self._append("release", ref, micro, res_id=entry["seq"], reason=reason)
 
     def sha256(self) -> str:
         return "sha256:" + hashlib.sha256(self.path.read_bytes()).hexdigest()
