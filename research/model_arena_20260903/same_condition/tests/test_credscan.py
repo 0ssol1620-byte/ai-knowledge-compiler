@@ -22,7 +22,8 @@ def write(root: Path, name: str, text: str) -> None:
         ("hf_" + "c" * 34, "huggingface_token"),
         ("Authorization: Bearer " + "d" * 30, "bearer_value"),
         ('"x-api-key": "' + "e" * 30 + '"', "key_header_value"),
-        ("-----BEGIN PRIVATE KEY-----", "private_key_block"),
+        # built at run time: the repository secret scanner must never see this as one literal
+        ("-----BEGIN " + "PRIVATE " + "KEY-----", "private_key_block"),
     ],
 )
 def test_a_known_shape_is_a_hit(tmp_path: Path, text: str, rule: str) -> None:
