@@ -181,11 +181,17 @@ def table(snap: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def table_json() -> str:
+    """The table as the JSON ``--json`` prints (and WO-ARENA-1's cost_table.out.json holds)."""
+    snap, sha = load()
+    return json.dumps({"snapshot_sha256": sha, **table(snap)}, indent=2)
+
+
 def main() -> int:
     snap, sha = load()
     t = table(snap)
     if "--json" in sys.argv:
-        print(json.dumps({"snapshot_sha256": sha, **t}, indent=2))
+        print(table_json())
         return 0
     print(f"price snapshot {t['snapshot_id']} {sha}\n")
     for r in t["arms"]:

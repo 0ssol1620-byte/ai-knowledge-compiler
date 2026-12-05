@@ -9,8 +9,9 @@ It never calls a provider unless ALL of these hold:
   5. a provider adapter is registered for the plan's provider_kind;
   6. every page's worst case fits under the cap (reserved before the call).
 
-No adapter ships here: the registry is empty on purpose, so this module cannot
-spend until a reviewed adapter is added. Secrets are never read by this module.
+No adapter is defined here: ``PROVIDERS`` holds only what ``adapters.py`` registers (WO-RTR-8,
+keyed by registry id), so this module cannot spend until a reviewed adapter exists, and an
+adapter is built only after every gate above passed. Secrets are never read by this module.
 
     py -3.13 -m same_condition.runner --plan plan.json            # dry run
     py -3.13 -m same_condition.runner --plan plan.json --execute
@@ -53,7 +54,7 @@ class Provider(Protocol):
     def run(self, page_id: str) -> PageResult: ...
 
 
-# Empty on purpose: an adapter is added by a reviewed change, never by this file.
+# Filled only by ``adapters.py`` (a reviewed change), never by this file.
 PROVIDERS: dict[str, Callable[[dict[str, Any]], Provider]] = {}
 
 
@@ -116,7 +117,10 @@ def execute(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     environ = os.environ if environ is None else environ
-    providers = PROVIDERS if providers is None else providers
+    if providers is None:
+        from . import adapters  # noqa: F401  (registers the reviewed adapters into PROVIDERS)
+
+        providers = PROVIDERS
     now = now or datetime.now(UTC)
     errs = plan_errors(plan)
     if errs:
@@ -126,9 +130,11 @@ def execute(
     env = _envelope(envelope_path, plan, now)
     if ledger_path is None:
         raise Refused("--ledger required with --execute")
-    factory = providers.get(plan["candidate"]["provider_kind"])
+    cand = plan["candidate"]
+    # a reviewed adapter is keyed by the candidate's registry id; a bare kind is for fakes
+    factory = providers.get(cand["registry_id"]) or providers.get(cand["provider_kind"])
     if factory is None:
-        raise Refused(f"no provider adapter registered for {plan['candidate']['provider_kind']}")
+        raise Refused(f"no provider adapter registered for {cand['registry_id']}")
     ledger = Ledger(ledger_path, env["envelope_id"], env["cap_usd"])
     if ledger.committed() + estimate_usd(plan) > env["cap_usd"]:
         raise BudgetExceeded("plan worst case does not fit under the envelope cap")

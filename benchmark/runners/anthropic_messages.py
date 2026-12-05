@@ -19,7 +19,7 @@ Two kinds of failure, never mixed. SEMANTIC: the model answered and declined or 
 reason, an empty completion): a result, recorded, never retried (a retry would sample the same
 decision again and spend again). OPERATIONAL: HTTP 429, 5xx (529 overloaded included) or a
 transport timeout: retried up to ``len(RETRY_DELAYS) + 1`` attempts with the fixed delays below,
-then a failure row ``operational_retries_exhausted`` that carries the attempt count. A refusal
+then a failure row ``provider_unavailable_exhausted`` that carries the attempt count. A refusal
 of the request itself (no network authority, host not allow-listed, endpoint shape) is not
 operational and is raised at once, as everywhere else.
 
@@ -49,7 +49,7 @@ SERVED_IDS: dict[str, frozenset[str]] = {"claude-sonnet-5-5": frozenset({"claude
 RETRY_DELAYS: tuple[float, ...] = (2.0, 8.0)
 RETRY_STATUSES = frozenset({429})  # raised as RunnerUnavailable by exchange; 5xx arrive as rows
 UNAVAILABLE = "benchmark provider is unavailable"  # base.request_bytes / vlm.exchange text
-EXHAUSTED = "operational_retries_exhausted"
+EXHAUSTED = "provider_unavailable_exhausted"  # == benchmark.screen.hosted.EXHAUSTED (a test pins it)
 
 
 def accepted_ids(model: str, served_ids: Collection[str] | None) -> frozenset[str]:

@@ -398,10 +398,16 @@ def test_cli_execute_without_env_is_refused(
     assert not (tmp_path / "l.jsonl").exists()
 
 
-def test_empty_registry_means_no_adapter_can_spend(tmp_path: Path) -> None:
-    assert runner.PROVIDERS == {}
+def test_an_empty_registry_means_no_adapter_can_spend(tmp_path: Path) -> None:
     with pytest.raises(runner.Refused, match="no provider adapter"):
         run_exec(tmp_path, plan(), providers={})
+
+
+def test_the_default_registry_holds_exactly_the_reviewed_adapters() -> None:
+    from same_condition import adapters  # registers on import
+
+    assert set(runner.PROVIDERS) == set(adapters.FACTORIES)
+    assert {"mistral_ocr_4", "gemini_4_hydrogen", "claude_sonnet_5_5"} <= set(runner.PROVIDERS)
 
 
 @pytest.mark.parametrize(
