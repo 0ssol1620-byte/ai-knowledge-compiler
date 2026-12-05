@@ -61,7 +61,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -72,7 +71,7 @@ from pathlib import Path
 from typing import Any
 
 from .anthropic_messages import GA_MODEL_IDS, RETRY_DELAYS
-from .base import RunnerConfig, RunnerUnavailable, seal
+from .base import RunnerConfig, RunnerUnavailable, environment_without, host_allowlist, seal
 from .vlm import GENERIC_PROMPT, _flat_usage, config_sha256, failure, page_image, render_settings
 
 PROVIDER = "claude_cli_headless"
@@ -203,12 +202,9 @@ def stdin_for(mime: str, image: bytes) -> bytes:
     return (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def child_env(environ: dict[str, str] | None = None) -> dict[str, str]:
+def child_env(source: dict[str, str] | None = None) -> dict[str, str]:
     """The parent's environment without any API route: the CLI then uses its own login."""
-    env = dict(os.environ if environ is None else environ)
-    for name in FORBIDDEN_ENV:
-        env.pop(name, None)
-    return {**env, **CHILD_ENV}
+    return {**environment_without(FORBIDDEN_ENV, source), **CHILD_ENV}
 
 
 def _events(raw: bytes) -> list[dict[str, Any]]:
@@ -250,11 +246,15 @@ def check_init(init: dict[str, Any] | None, model: str) -> dict[str, Any]:
     """The init event, or InvalidCliSession. Returns the fields the receipt records."""
     if init is None:
         raise InvalidCliSession("no init event: the session cannot be verified")
-    for key in ("tools", "mcp_servers", "skills", "slash_commands"):
-        if not isinstance(init.get(key), list):
-            raise InvalidCliSession(f"init.{key} is missing: the session cannot be verified")
-        if init[key]:
-            raise InvalidCliSession(f"init.{key} is not empty: this arm runs with none")
+    keys = ("tools", "mcp_servers", "skills", "slash_commands")
+    if not all(isinstance(init.get(k), list) for k in keys):
+        raise InvalidCliSession(
+            "an init list (tools, mcp_servers, skills, slash_commands) is missing"
+        )
+    if any(init[k] for k in keys):
+        raise InvalidCliSession(
+            "an init list (tools, mcp_servers, skills, slash_commands) is not empty"
+        )
     if init.get("model") != model:
         raise InvalidCliSession("init.model is not the pinned model id")
     source = init.get("apiKeySource")
@@ -357,12 +357,7 @@ def run(
     def body() -> dict[str, Any]:
         if not allow_network:
             raise RunnerUnavailable("network runner requires explicit --allow-network")
-        hosts = {
-            h.strip().lower()
-            for h in os.getenv("AKC_BENCHMARK_ENDPOINT_ALLOWLIST", "").split(",")
-            if h.strip()
-        }
-        if ALLOW_HOST not in hosts:
+        if ALLOW_HOST not in host_allowlist():
             raise RunnerUnavailable("benchmark endpoint host is not allowlisted")
         exe = executable or find_executable()
         if not exe:

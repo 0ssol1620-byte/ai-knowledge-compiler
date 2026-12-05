@@ -13,7 +13,7 @@ import re
 import socket
 import ssl
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -68,6 +68,25 @@ def read_credential(name: str, endpoint: object) -> str | None:
     if isinstance(endpoint, str) and carries_credential(endpoint):
         raise RunnerUnavailable("endpoint contains a declared credential")
     return os.getenv(name) or None
+
+
+def host_allowlist() -> set[str]:
+    """The hosts a benchmark runner may reach (``AKC_BENCHMARK_ENDPOINT_ALLOWLIST``)."""
+    return {
+        host.strip().lower()
+        for host in os.getenv("AKC_BENCHMARK_ENDPOINT_ALLOWLIST", "").split(",")
+        if host.strip()
+    }
+
+
+def environment_without(
+    names: Iterable[str], environ: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """A copy of the environment (or ``environ``) with ``names`` removed, for a child process."""
+    env = dict(os.environ if environ is None else environ)
+    for name in names:
+        env.pop(name, None)
+    return env
 
 
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@/-]{0,127}")
@@ -477,12 +496,7 @@ def request_bytes(
     parsed = urlparse(config.endpoint)
     if parsed.scheme != "https" or not parsed.hostname:
         raise RunnerUnavailable("benchmark endpoint must be an absolute HTTPS URL")
-    allowlist = {
-        host.strip().lower()
-        for host in os.getenv("AKC_BENCHMARK_ENDPOINT_ALLOWLIST", "").split(",")
-        if host.strip()
-    }
-    if parsed.hostname.lower() not in allowlist:
+    if parsed.hostname.lower() not in host_allowlist():
         raise RunnerUnavailable("benchmark endpoint host is not allowlisted")
     try:
         addresses = {

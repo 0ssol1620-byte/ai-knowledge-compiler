@@ -193,7 +193,7 @@ def test_a_missing_init_event_is_invalid(world) -> None:  # type: ignore[no-unty
 def test_a_missing_init_key_is_invalid_not_assumed_empty(world) -> None:  # type: ignore[no-untyped-def]
     e = init()
     del e["slash_commands"]
-    with pytest.raises(cli.InvalidCliSession, match="slash_commands"):
+    with pytest.raises(cli.InvalidCliSession, match="missing"):
         world(Spawn((0, stream(e, result()))))
 
 
