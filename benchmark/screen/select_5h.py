@@ -80,7 +80,9 @@ OPERATIONAL = frozenset(
 )
 # 5H-19: operational too, kept out of OPERATIONAL because the driver's retry rule reads that set
 # and 5H-19 does not change retry rules.
-OPERATIONAL_ALSO = frozenset({"credential_in_result"})
+# WO-RTR-8: provider_unavailable_exhausted is the bounded-retry exhaustion row (hosted stage and
+# the Anthropic runner), operational by the same reasoning as an unavailable provider.
+OPERATIONAL_ALSO = frozenset({"credential_in_result", "provider_unavailable_exhausted"})
 TIME_LIMIT = frozenset({"http_524", "page_timeout"})
 RUNNER_ERROR = frozenset(
     {
@@ -106,6 +108,7 @@ MODEL_ANSWER = frozenset(
         "prompt_blocked",
         "empty_completion",
         "empty_output",
+        "model_refusal",  # WO-RTR-8: the model declined (a decision, never retried)
     }
 )
 # 5H-19: written only on the way to an integrity stop. Outside the table: the driver halts on
