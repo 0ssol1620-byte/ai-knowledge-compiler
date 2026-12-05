@@ -116,7 +116,10 @@ def test_c1_sends_the_card_prompt_after_the_page_and_returns_an_attested_result(
     request, headers = server.calls[0]
     assert request["model"] == SERVED and request["temperature"] == 0.0
     assert [p["type"] for p in request["messages"][0]["content"]] == ["image_url", "text"]
-    assert _prompt(request) == "OCR:" and "Authorization" not in headers
+    # never `assert ... not in headers`: a failing assert would print the header values
+    carries_authorization = "Authorization" in headers
+    assert _prompt(request) == "OCR:"
+    assert not carries_authorization, "the C1 request carries an Authorization header"
     assert not list(VALIDATOR.iter_errors(out)) and out["text"] == "# 안녕"
     receipt = out["metrics"]["receipt"]
     assert receipt["revision_attested"] is True
