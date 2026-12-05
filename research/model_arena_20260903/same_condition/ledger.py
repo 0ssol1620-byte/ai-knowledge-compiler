@@ -169,7 +169,7 @@ class Ledger:
 
     def committed_micro(self) -> int:
         open_, closed = self._entries()
-        return closed + sum(e["usd_micro"] for e in open_.values())
+        return int(closed + sum(e["usd_micro"] for e in open_.values()))
 
     def committed(self) -> float:
         return micro_to_usd(self.committed_micro())
