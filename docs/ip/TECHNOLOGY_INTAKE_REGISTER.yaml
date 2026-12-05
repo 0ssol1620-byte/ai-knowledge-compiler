@@ -162,3 +162,228 @@ founder_decisions_pending:
     blocks: "nothing today"
   - id: FTO-3
     question: "Who owns the intake record for each new dependency going forward (§15.1 requires an owner)?"
+
+# ---------------------------------------------------------------------------
+# WO-RTR-7 (2026-12-06). Recorded licence reading D2, and the Arena SC-1 intake
+# rows the model registry rows bind to.
+#
+# Not legal review. Not freedom to operate: an OSS licence is not patent freedom
+# to operate, and nothing here touches tech_ibm_sequential_inference
+# (DESIGN_AROUND). Code, model weights, dataset and hosted-API terms are four
+# separate licences; every row states them separately and clears none for
+# production. "cleared_evaluation_only" means the named axis was read from
+# captured bytes for an internal, private, non-published benchmark and nothing
+# more. Page bytes and sha256 of every page named below:
+# D:/CodexProjects/v34-lanes/receipts/WO-RTR-7/raw/ and SHA256SUMS.txt (outside
+# this repository; the hashes below are what the repository carries).
+#
+# MERGE NOTE for the lineage that also carries `arena_intake`
+# (codex/v34-rtr-0, WO-RTR-6): fold the four rows below into that list by id and
+# keep one key. Its hosted_google_gemini row (snapshot 2026-11-17, ai.google.dev
+# URL, bytes not kept) is superseded by the row here, which has raw bytes.
+# ---------------------------------------------------------------------------
+founder_licence_readings:
+  - id: D2
+    decided: "2026-12-06"
+    decided_by: "orchestrating session under the founder's 2026-11-09 wide delegation (recommended option taken, ledgered in WO-RTR-7 LEDGER-ROW.md)"
+    nature: "A licence reading by the session. Not legal review. Not freedom to operate. Not counsel."
+    reading: "Public-record SEC pages may go to Mistral and Gemini on paid, no-training tiers."
+    applies_to: "Fresh SC-1 pages (dev2 and H2) whose rights_class is public_record: EDGAR primary documents. Never the H2 gold, never owned or customer pages, never handwriting."
+    conditions:
+      - "Mistral: model id mistral-ocr-4-1 (GA), never an alias, never a `labs` or preview model (Commercial Terms 4.3 lets Labs/Preview models train on inputs and ignores opt-outs); commercial terms accepted, no training opt-in."
+      - "Gemini: the key's Cloud Project has an active billing account (the Additional Terms call Gemini API a Paid Service only then); a free-quota key is refused."
+      - "Every receipt stays private; no Mistral or Gemini number is published (Mistral Commercial Terms 6.1(b) makes performance information Confidential Information; unresolved)."
+      - "Outputs are not used as gold or training data (a rule of ours; the Gemini terms also bar developing competing models, and Mistral Commercial Terms 3.3 limits only image outputs)."
+    does_not_say:
+      - "That the pages may be redistributed: this is processing by a vendor, and the register's own wording for public_record is redistribution not assumed."
+      - "That customer, owned or holdout-gold data may go to any hosted API."
+      - "Anything about Anthropic: a proposed extension is recorded on hosted_anthropic_claude and is the lead's separate call."
+    evidence:
+      - { page: "legal.mistral.ai/terms/commercial-terms-of-service", sha256: "6c68c496c7460bd223a54de20cbb84c829bde1c2f3dfc1649fba1c7592c5e5b7", effective: "2026-09-25 by the page; sections 3.1, 4.1, 4.2, 4.3, 6.1" }
+      - { page: "aistudio.google.com/docs/terms.md (ai.google.dev/gemini-api/terms redirects here)", sha256: "3c5a5ed75bfbb6095e1db553fc5ac12c2f378896b41fc18e9897573ca5001afe", effective: "2026-03-23; sections Paid Services, How Google Uses Your Data (paid)" }
+      - { page: "ai.google.dev/gemini-api/docs/pricing.md.txt", sha256: "7b94a677b643ebbbf7a6ffcb31dfe7b4da5561034e3bb54c4fead6e1c8a8037a", note: "paid tier row 'Used to improve our products': No" }
+      - { page: "sec.gov privacy page, section Website Dissemination", note: "already captured for the dataset rows on the rtr-0 lineage; sec.gov answered this session's generic fetch with HTTP 403, so it was not re-read here" }
+    human_reading_points:
+      - "Mistral 4.1 licence to 'optimizing' the products 'includes debugging, assessing, reviewing, and correcting the performance' but 'excludes model training': a person decides whether vendor review of public pages is acceptable. Judged here as acceptable for public-record pages."
+      - "Whether public_record pages authored by third-party filers may be sent to a processor at all. The SEC dissemination text was read on the earlier lineage; the filer's own copyright in an exhibit is not settled by it."
+    rollback: "Withdraw this reading: hosted arms stay on dev2 only (or are dropped), H1 is reported inconclusive by design. Nothing already sent can be recalled; so no page is sent before the founder-typed key phase."
+
+# ---------------------------------------------------------------------------
+# Arena SC-1 intake rows (verdict vocabulary: cleared_evaluation_only |
+# review_required | not_applicable | blocked). A cleared axis rests on a captured
+# snapshot of that axis; a blocked axis names what it blocks.
+# ---------------------------------------------------------------------------
+arena_intake:
+  - id: model_ovisocr3
+    kind: model
+    arena_slot: C7
+    reference: "ATH-MaaS/OvisOCR3 (OvisOCR2 HEAD card front matter: new_version ATH-MaaS/OvisOCR3)"
+    publisher: "ATH-MaaS"
+    upstream_id: ATH-MaaS/OvisOCR3
+    upstream_revision: "5b252386ba615bd464a5a26597560eaba87dae5c"
+    registry_provider_key: ovisocr3
+    classification: GREEN
+    status: EVALUATION_ONLY
+    deciding_axis: weights
+    use: "Arena SC-1 hybrid arm C7 (S4 recipe peer). Download 1.73 GB on the GPU pod, stated to the founder before it starts. Does not replace ovisocr2."
+    snapshot_url: "https://huggingface.co/ATH-MaaS/OvisOCR3/raw/5b252386ba615bd464a5a26597560eaba87dae5c/LICENSE"
+    snapshot_sha256: "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a"
+    fetched_at: "2026-12-06"
+    other_snapshots:
+      - { axis: weights, url: "https://huggingface.co/ATH-MaaS/OvisOCR3/raw/5b252386ba615bd464a5a26597560eaba87dae5c/README.md", sha256: "43dd8104e1c78fe851f3b2954378dd8e3b6448bd2e8b02b0754611aca9a7e6b8", note: "model card; re-fetched 2026-12-06, byte-identical to the 2026-11-17 capture" }
+      - { axis: code, url: "https://raw.githubusercontent.com/vllm-project/vllm/v0.22.1/LICENSE", sha256: "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4", note: "vLLM runtime (the card pins vllm==0.22.1); not re-fetched" }
+    axes:
+      code:
+        verdict: cleared_evaluation_only
+        basis: "No separate code repository; the card's examples use vLLM 0.22.1, whose LICENSE at that tag is Apache License 2.0 text."
+      weights:
+        verdict: cleared_evaluation_only
+        basis: "LICENSE at the pin is Apache License 2.0 text (re-fetched 2026-12-06, same sha256 as 2026-11-17); the card License section says Apache-2.0. Base model Qwen/Qwen3.5-0.8B per the card; its own terms were not read here."
+      dataset:
+        verdict: review_required
+        basis: "Training data is not disclosed on the card."
+      hosted:
+        verdict: not_applicable
+        basis: "Self-hosted on a pod."
+    not_cleared: "Production use; Korean (no mention on the card, UNVERIFIED); the base model's terms; any patent position (an OSS licence is not patent freedom to operate)."
+
+  - id: hosted_google_gemini
+    kind: hosted
+    arena_slot: hosted_arm_H2
+    reference: "Gemini API, paid tier: gemini-4-hydrogen (model page lists it Stable); gemini-3.8-flash is not run"
+    publisher: "Google"
+    registry_provider_key: gemini_4_hydrogen
+    provider_model_id: gemini-4-hydrogen
+    classification: ORANGE
+    status: EVALUATION_ONLY
+    deciding_axis: hosted
+    use: "Arena SC-1 hosted arm H2 on public_record pages only (reading D2), paid tier only, batch. Needs a founder-held key by name GEMINI_API_KEY; no value is read or stored here."
+    snapshot_url: "https://aistudio.google.com/docs/terms.md"
+    snapshot_sha256: "3c5a5ed75bfbb6095e1db553fc5ac12c2f378896b41fc18e9897573ca5001afe"
+    fetched_at: "2026-12-06"
+    other_snapshots:
+      - { axis: hosted, url: "https://ai.google.dev/gemini-api/docs/pricing.md.txt", sha256: "7b94a677b643ebbbf7a6ffcb31dfe7b4da5561034e3bb54c4fead6e1c8a8037a", note: "price snapshot; hydrogen paid tier 1.50 in / 7.50 out per 1M tokens, batch 0.75 / 3.75" }
+      - { axis: hosted, url: "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen.md.txt", sha256: "01399dab84370863f759e4fda690f1dceca08388941d077e1302b5ea0e574ffc", note: "model page: Stable id" }
+      - { axis: hosted, url: "https://developers.google.com/terms", sha256: "498484e38aad062a03834c2739976e5fea49ecb723678ec99ed8d76e111b5914", note: "Google APIs Terms of Service, incorporated; page says last modified 2021-11-09; no benchmark string found; otherwise not analysed" }
+      - { axis: hosted, url: "https://cloud.google.com/terms/service-terms", sha256: "0384e99bc007e31011b741008d122ba8e57be13a7804bc9f6efd711dc037e0c5", note: "GCP Service Specific Terms; contains a general Benchmarking clause; see basis for why it may not reach the Gemini API" }
+    axes:
+      code:
+        verdict: not_applicable
+        basis: "No code is distributed."
+      weights:
+        verdict: not_applicable
+        basis: "Weights are not distributed."
+      dataset:
+        verdict: not_applicable
+        basis: "Submitted pages are ours and the terms govern their use (hosted axis)."
+      hosted:
+        verdict: cleared_evaluation_only
+        basis: >-
+          Gemini API Additional Terms, effective 2026-03-23. The API is a Paid
+          Service only through a Cloud Project with an active billing account;
+          for Paid Services Google "doesn't use your prompts" or responses to
+          improve its products, and logs them for a limited time for abuse
+          detection only. The pricing page lists "Used to improve our products"
+          as No on the paid tier and Yes on the free tier. The terms bar using
+          the Services to develop models that compete with them. The Additional
+          Terms contain no benchmark-publication clause (string search of the
+          captured bytes). The GCP Service Specific Terms do contain a
+          Benchmarking clause that permits benchmarking and conditions public
+          disclosure; the Additional Terms incorporate only the payment,
+          miscellaneous, regional and pricing-and-billing sections of the Cloud
+          terms, so whether that clause reaches the Gemini API is a person's
+          reading and is not decided here.
+    not_cleared: "Free tier or any key whose Cloud Project has no active billing account; using outputs as gold or training data; publishing any Gemini number (kept private until the Benchmarking question above is read by a person); production use; the Google APIs Terms beyond a string search."
+
+  - id: hosted_anthropic_claude
+    kind: hosted
+    arena_slot: hosted_arm_H3
+    reference: "Claude API, model id claude-sonnet-5-5 (the models page lists the same string as the API id and the API alias; no dated snapshot id appears)"
+    publisher: "Anthropic"
+    registry_provider_key: claude_sonnet_5_5
+    provider_model_id: claude-sonnet-5-5
+    classification: ORANGE
+    status: HELD
+    held_reason: "No credential exists: ANTHROPIC_API_KEY is absent and a founder-typed key is a precondition. No adapter exists (WO-RTR-8). The hosted terms are read below for evaluation only and nothing is sent until both exist and a person has read the confidentiality point under not_cleared."
+    deciding_axis: hosted
+    use: "Arena SC-1 hosted arm H3, if the founder supplies a key. Never in the Opus-subscription shell. Proposed (not decided here): extend reading D2 to public_record pages, on the same no-training ground."
+    snapshot_url: "https://www.anthropic.com/legal/commercial-terms"
+    snapshot_sha256: "a1032cad77975df4a16257473bb473b485608a0c2623178bb7ba2347b13f74a7"
+    fetched_at: "2026-12-06"
+    other_snapshots:
+      - { axis: hosted, url: "https://platform.claude.com/docs/en/about-claude/pricing", sha256: "6457d201429d733320e2b4144369f1ab7960a1650fd733d3991825e009326577", note: "price snapshot; Sonnet 5.5 2 in / 10 out per MTok, cache read 0.10" }
+      - { axis: hosted, url: "https://platform.claude.com/docs/en/about-claude/models/overview", sha256: "4f7d05637d65e5f6f3d81a5f4d46153914c532356a49a13b0b852a4f8f4012f6", note: "API id and alias claude-sonnet-5-5" }
+      - { axis: hosted, url: "https://platform.claude.com/docs/en/build-with-claude/vision", sha256: "fc6443b76a990c9632ea8e5ed0a836cf67489037122ec2cea0b0c94fc71c59a0", note: "image cost = ceil(w/28) x ceil(h/28) visual tokens; standard tier caps 1,568 tokens and 1,568 px long edge" }
+      - { axis: hosted, url: "https://www.anthropic.com/legal/service-specific-terms", sha256: "eb64e8e5473c76dae0d9bfb5956733016051d8a82c6f4fe93a52f31484d74048", note: "effective 2026-08-31; no benchmark string" }
+      - { axis: hosted, url: "https://www.anthropic.com/legal/aup", sha256: "42b25fb7437fdfb2b036bfae63d828fc646b3f6e1e39bbe65f7c70ee0cf1ade1", note: "Usage Policy, effective 2026-11-12, served in Korean; searched for English and Korean benchmark terms, none" }
+      - { axis: hosted, url: "https://www.anthropic.com/legal/data-processing-addendum", sha256: "2946def03b629389e54b0aba26ca389f4ade63645039bbe6239639083a6bd11f", note: "no benchmark string" }
+    axes:
+      code:
+        verdict: not_applicable
+        basis: "No code is distributed."
+      weights:
+        verdict: not_applicable
+        basis: "Weights are not distributed."
+      dataset:
+        verdict: not_applicable
+        basis: "Submitted pages are ours and the terms govern their use (hosted axis)."
+      hosted:
+        verdict: cleared_evaluation_only
+        basis: >-
+          Commercial Terms of Service, effective 2025-06-17. Section B: the
+          customer keeps its inputs and owns outputs, and "Anthropic may not
+          train models on Customer Content from Services". D.4(a) bars access
+          to "build a competing product or service" including training
+          competing models. E.1 makes Customer Content the customer's
+          Confidential Information. The captured Commercial Terms, Service
+          Specific Terms, Usage Policy and DPA contain no benchmark-publication
+          clause (string search, English and Korean). Prices on the pricing
+          page: Sonnet 5.5 2 / 10 per MTok.
+    not_cleared: "Publishing any Claude number: E.1 also covers information a party would reasonably understand to be confidential, and whether Claude performance results are Anthropic's Confidential Information is a person's reading (absence of the word benchmark is not permission); using outputs as gold or training data; production use; any use before a key exists; the Usage Policy (read only by string search, served in Korean)."
+
+  - id: tool_rapidocr_3_9_2
+    kind: tool
+    arena_slot: A0
+    reference: "RapidOCR 3.9.2 (PyPI wheel sha256 04d6b8d151f823d930bd91910555f57bea897c0c44fa6794267b94cf9c1ef9a0) with ONNX models PP-OCRv6_det_small, PP-OCRv6_rec_small and korean_PP-OCRv5_rec_mobile; Foundation release label rapidocr-3.9.2-ko-pass-nocls-v3-selftest"
+    publisher: "RapidAI (RapidOCR authors); models are PaddleOCR releases converted to ONNX by RapidAI"
+    upstream_id: RapidAI/RapidOCR
+    upstream_tag: v3.9.2
+    registry_provider_key: null
+    classification: GREEN
+    status: EVALUATION_ONLY
+    deciding_axis: code
+    use: "Arena SC-1 arm A0, the incumbent reader, on local CPU. The same files already run in the Foundation OCR worker; this row records what was read, it does not retroactively clear that production use."
+    snapshot_url: "https://raw.githubusercontent.com/RapidAI/RapidOCR/v3.9.2/LICENSE"
+    snapshot_sha256: "3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333"
+    fetched_at: "2026-12-06"
+    other_snapshots:
+      - { axis: code, url: "https://pypi.org/pypi/rapidocr/3.9.2/json", sha256: "47aa5a189edeaa50ec79271432ac80d67c1f430e96da7ac821903c5673081e96", note: "PyPI metadata: license_expression Apache-2.0; wheel digest; main LICENSE at tag v3.9.2 and at main are byte-identical" }
+      - { axis: code, url: "https://files.pythonhosted.org/packages/55/ed/0ee9b9281986974be9d2406ae0134c8d7c91d2fc613f16ffda9701eeda6f/rapidocr-3.9.2-py3-none-any.whl", sha256: "04d6b8d151f823d930bd91910555f57bea897c0c44fa6794267b94cf9c1ef9a0", note: "wheel read in place (zipfile), not executed; METADATA sha256 39bcad37352500bddff188407efff244c0ddbefb348d1a097b0731a6cbf476a8 says License-Expression Apache-2.0; the wheel carries no LICENSE file" }
+      - { axis: weights, url: "https://www.modelscope.cn/api/v1/models/RapidAI/RapidOCR/repo?Revision=v3.9.2&FilePath=README.md", sha256: "3dc91bb3cb667df783178917d69b38bfabb8c935596f34243a1c9f0d36916b6e", note: "hosting repository card: license field 'Apache License 2.0'; the card is metadata plus a download note" }
+      - { axis: weights, url: "https://www.modelscope.cn/api/v1/models/RapidAI/RapidOCR/repo/files?Revision=v3.9.2&Root=&Recursive=false", sha256: "5458495ca00c3caf416bc03c8047a7c11c3cd70351a2d86609ccebebf8c5f476", note: "top-level files at v3.9.2: no LICENSE file" }
+      - { axis: weights, url: "https://rapidai.github.io/RapidOCRDocs/main/model_list/", sha256: "51339a76204e69c62b4918e165a95b51c7721f262e9cd6325f5d723741e35e3d", note: "docs: the hosted models are conversions of models PaddleOCR has already released (PP-OCRv4, v5, v6)" }
+      - { axis: weights, url: "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/LICENSE", sha256: "3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e", note: "PaddleOCR repository LICENSE (code), Apache License 2.0 text; it is a code licence, not a statement about weights" }
+      - { axis: weights, url: "https://files.pythonhosted.org/packages/55/ed/0ee9b9281986974be9d2406ae0134c8d7c91d2fc613f16ffda9701eeda6f/rapidocr-3.9.2-py3-none-any.whl", sha256: "db47df9d6b071721f1633667b41cfef1e40b5d7f09be030aaea8be801ca2f2f5", note: "the sha256 is of rapidocr/default_models.yaml extracted from the wheel (the wheel itself is 04d6b8d1...): model URLs and sha256 of the three files the Foundation worker pins (det small 090f04ab..., rec small 6f327246..., korean rec mobile cd6e2ea5...)" }
+    axes:
+      code:
+        verdict: cleared_evaluation_only
+        basis: "RapidOCR LICENSE at v3.9.2 (11,422 B, identical at main): Apache License 2.0 text under a 2021 RapidOCR Authors copyright line; PyPI and wheel metadata say Apache-2.0. Runtime dependencies (onnxruntime-gpu, opencv, numpy and the rest of the wheel's requirements) were not read."
+      weights:
+        verdict: cleared_evaluation_only
+        basis: >-
+          Evaluation reading only. Two of the three model files ship inside the
+          Apache-2.0 wheel (PP-OCRv6 det small and rec small, digests match the
+          Foundation worker's pins); the Korean recogniser is downloaded at
+          build time from the ModelScope repository RapidAI/RapidOCR at tag
+          v3.9.2. That repository's card says "Apache License 2.0" in metadata
+          but has no LICENSE file at the tag. The files are RapidAI conversions
+          of Baidu PaddleOCR releases; the PaddleOCR repository LICENSE is
+          Apache License 2.0, which is a code licence. No statement by the
+          weights' own originator about the trained weights was read.
+      dataset:
+        verdict: review_required
+        basis: "Training data of the PP-OCRv5 and v6 recognisers and detector was not read."
+      hosted:
+        verdict: not_applicable
+        basis: "Local inference; ModelScope is a file-download source, not a service the pages are sent to."
+    not_cleared: "Production use of the weights (the Foundation worker already runs them: that reading is separate and still owed); NOTICE and SBOM for the image; the weights originator's own licence statement; runtime dependencies; any patent position (an OSS licence is not patent freedom to operate)."
