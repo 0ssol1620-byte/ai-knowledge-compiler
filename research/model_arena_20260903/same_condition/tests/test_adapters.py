@@ -345,9 +345,9 @@ def test_the_subscription_arm_reserves_zero_logs_every_call_and_records_the_equi
         )
     assert out["usd"] == 0.0 and out["pages"] == 1
     events = [json.loads(x) for x in (tmp_path / "ledger.jsonl").read_text("utf-8").splitlines()]
-    assert [e["event"] for e in events] == ["reserve", "settle"] and {e["usd"] for e in events} == {
-        0.0
-    }
+    assert [e["event"] for e in events] == ["reserve", "settle"] and {
+        e["usd_micro"] for e in events
+    } == {0.0}
     stored = json.loads(
         next((tmp_path / "raw" / "claude_cli_subscription").glob("*.json")).read_text("utf-8")
     )
@@ -474,7 +474,9 @@ def test_an_actual_above_the_reservation_stops_the_run_and_keeps_the_spend(
                 now=datetime(2026, 12, 6, tzinfo=UTC),
             )
     events = [json.loads(x) for x in (tmp_path / "ledger.jsonl").read_text("utf-8").splitlines()]
-    assert [e["event"] for e in events][:2] == ["reserve", "overrun"] and events[1]["usd"] == 0.024
+    assert [e["event"] for e in events][:2] == ["reserve", "overrun"] and events[1][
+        "usd_micro"
+    ] == 24000
 
 
 def test_a_subscription_plan_without_outputs_dir_is_refused(tmp_path: Path) -> None:

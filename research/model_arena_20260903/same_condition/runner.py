@@ -32,7 +32,7 @@ from typing import Any, Protocol
 
 from jsonschema import Draft202012Validator
 
-from .ledger import BudgetExceeded, Ledger
+from .ledger import BudgetExceeded, InvalidAmount, Ledger, usd_to_micro
 from .receipt import load_schema, pin_errors
 
 ENV_NAME = "ARENA_BUDGET_ENVELOPE_ID"
@@ -88,21 +88,31 @@ def plan_errors(plan: dict[str, Any]) -> list[str]:
         errs.append("page_ids must be non-empty and unique")
     upper = plan["per_page_usd_upper"]
     cand = plan["candidate"]
+    try:  # finite, not a bool/str, 0..MAX_USD, at most 6 decimals
+        upper_micro = usd_to_micro(upper, what="per_page_usd_upper")
+    except InvalidAmount as exc:
+        return [*errs, f"per_page_usd_upper: {exc}"]
     if (cand["provider_kind"] == "subscription") != (cand["registry_id"] in SUBSCRIPTION_ARMS):
         errs.append(
             "provider_kind subscription is valid only for the subscription arm "
             f"({', '.join(sorted(SUBSCRIPTION_ARMS))}) and that arm only"
         )
     free = cand["registry_id"] in SUBSCRIPTION_ARMS  # reserves 0 USD, still logged
-    if not isinstance(upper, (int, float)) or upper < 0 or (upper == 0 and not free):
+    if upper_micro == 0 and not free:
         errs.append(
             "per_page_usd_upper must be a positive worst-case bound (0 only for a subscription)"
         )
     return errs
 
 
+def estimate_micro(plan: Mapping[str, Any]) -> int:
+    return len(plan["page_ids"]) * usd_to_micro(
+        plan["per_page_usd_upper"], what="per_page_usd_upper"
+    )
+
+
 def estimate_usd(plan: Mapping[str, Any]) -> float:
-    return float(round(len(plan["page_ids"]) * plan["per_page_usd_upper"], 6))
+    return estimate_micro(plan) / 1_000_000
 
 
 def _envelope(path: Path | None, plan: dict[str, Any], now: datetime) -> dict[str, Any]:
@@ -149,23 +159,32 @@ def execute(
     if factory is None:
         raise Refused(f"no provider adapter registered for {cand['registry_id']}")
     ledger = Ledger(ledger_path, env["envelope_id"], env["cap_usd"])
-    if ledger.committed() + estimate_usd(plan) > env["cap_usd"]:
+    if ledger.committed_micro() + estimate_micro(plan) > ledger.cap_micro:
         raise BudgetExceeded("plan worst case does not fit under the envelope cap")
     provider = factory(plan)  # the adapter is built only after every gate passed
-    pages, usd = 0, 0.0
+    pages, usd_micro = 0, 0
+    free_arm = cand["registry_id"] in SUBSCRIPTION_ARMS
     buckets: dict[str, dict[str, int]] = {"operational": {}, "semantic": {}}
     for page in plan["page_ids"]:
-        ledger.reserve(
-            page, plan["per_page_usd_upper"], allow_zero=cand["registry_id"] in SUBSCRIPTION_ARMS
-        )
-        res = provider.run(page)
+        ledger.reserve(page, plan["per_page_usd_upper"], allow_zero=free_arm)
+        try:
+            res = provider.run(page)
+        except BaseException:
+            if free_arm:  # a 0 USD reservation has nothing at risk: close it so a re-run can open
+                ledger.release(page, reason="aborted before a result; reserved 0 USD")
+            raise  # a paid reservation stays open (still counted) until someone releases it
         ledger.settle(page, res.usd_actual)
         pages += 1
-        usd = round(usd + res.usd_actual, 9)
+        usd_micro += usd_to_micro(res.usd_actual, round_up=True)  # as the ledger booked it
         if res.failure in buckets:
             reason = res.reason or "unspecified"
             buckets[res.failure][reason] = buckets[res.failure].get(reason, 0) + 1
-    return {"pages": pages, "usd": usd, **buckets, "ledger_sha256": ledger.sha256()}
+    return {
+        "pages": pages,
+        "usd": usd_micro / 1_000_000,
+        **buckets,
+        "ledger_sha256": ledger.sha256(),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
