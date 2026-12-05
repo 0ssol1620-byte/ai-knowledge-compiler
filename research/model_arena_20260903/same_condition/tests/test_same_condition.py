@@ -274,6 +274,31 @@ def test_policy_must_be_frozen_before_the_arms_ran() -> None:
     assert any("frozen_at" in e for e in R.validate_benchmark(late, [a, b]))
 
 
+def test_a_benchmark_never_mixes_a_subscription_arm_with_another_kind() -> None:
+    api = arm("hosted_api", receipt_id="arena-arm-aaaaaaaaaaaaaaaa")
+    sub = resealed(
+        arm("hosted_api", receipt_id="arena-arm-bbbbbbbbbbbbbbbb"),
+        lambda d: (
+            d["candidate"].update(
+                provider_kind="subscription", registry_id="claude_cli_subscription"
+            ),
+            d["conditions"]["price_snapshot"].update(basis="unpriced_subscription"),
+            d["results"]["cost"].update(
+                usd_per_trusted_page=None, usd_billed=None, basis="unpriced"
+            ),
+        ),
+    )
+    assert R.validate(sub) == []
+    errors = R.validate_benchmark(bench([api, sub], eligible=False), [api, sub])
+    assert any("different conditions" in e and "subscription" in e for e in errors)
+    # two subscription arms are one kind: fine
+    sub2 = resealed(sub, lambda d: d.update(receipt_id="arena-arm-cccccccccccccccc"))
+    assert not any(
+        "different conditions" in e
+        for e in R.validate_benchmark(bench([sub, sub2], eligible=False), [sub, sub2])
+    )
+
+
 def test_benchmark_cannot_claim_activation_over_a_spent_holdout() -> None:
     a = resealed(arm(), lambda d: d["corpus"].update(holdout_state="spent"))
     b = resealed(

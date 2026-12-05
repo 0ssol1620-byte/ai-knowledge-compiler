@@ -83,8 +83,12 @@ def plan_errors(plan: dict[str, Any]) -> list[str]:
         errs.append("corpus holdout is spent: a revised policy needs a new holdout")
     if not plan["page_ids"] or len(set(plan["page_ids"])) != len(plan["page_ids"]):
         errs.append("page_ids must be non-empty and unique")
-    if not isinstance(plan["per_page_usd_upper"], (int, float)) or plan["per_page_usd_upper"] <= 0:
-        errs.append("per_page_usd_upper must be a positive worst-case bound")
+    upper = plan["per_page_usd_upper"]
+    free = plan["candidate"]["provider_kind"] == "subscription"  # reserves 0 USD, still logged
+    if not isinstance(upper, (int, float)) or upper < 0 or (upper == 0 and not free):
+        errs.append(
+            "per_page_usd_upper must be a positive worst-case bound (0 only for a subscription)"
+        )
     return errs
 
 

@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from benchmark.runners import base, vlm
+from benchmark.runners import base, claude_cli_headless, vlm
 
 from . import adapters, cost_plan, runner
 from .ledger import Ledger
@@ -51,6 +51,7 @@ SPECS: dict[str, tuple[str, str, str]] = {
         "/v1beta/models/gemini-4-hydrogen:generateContent",
     ),
     "claude_sonnet_5_5": ("hosted_api", "claude-sonnet-5-5", "/v1/messages"),
+    "claude_cli_subscription": ("subscription", "claude-sonnet-5-5", ""),
     "mineru": ("self_hosted", "opendatalab/PDF-Extract-Kit-1.0", "/page"),
     "mineru_vlm": ("self_hosted", "opendatalab/MinerU2.5-Pro-2605-1.2B", "/page"),
     "ovisocr3": ("self_hosted", "ATH-MaaS/OvisOCR3", "/v1/chat/completions"),
@@ -111,22 +112,66 @@ def _fake_wire(
     return 200, "application/json", json.dumps(doc).encode()
 
 
+def cli_events(
+    model: str = "claude-sonnet-5-5", *, text: str = "| item | amount |", **result: Any
+) -> bytes:
+    """A recorded-shape stream-json answer of the headless CLI (fields as the lead observed)."""
+    tokens = cost_plan.load()[0]["planning_assumptions"]
+    init = {
+        "type": "system",
+        "subtype": "init",
+        "model": model,
+        "tools": [],
+        "mcp_servers": [],
+        "skills": [],
+        "slash_commands": [],
+        "apiKeySource": "none",
+        "plugins": [{"name": "built-in"}],
+        "agents": ["general-purpose"],
+    }
+    final = {
+        "type": "result",
+        "subtype": "success",
+        "is_error": False,
+        "result": text,
+        "stop_reason": "end_turn",
+        "total_cost_usd": 0.0123,
+        "usage": {
+            "input_tokens": tokens["token_arm_input_tokens_per_page_run"],
+            "output_tokens": tokens["token_arm_output_tokens_per_page_run"],
+            "cache_creation_input_tokens": 700,
+            "cache_read_input_tokens": 0,
+        },
+        "modelUsage": {model: {"inputTokens": 1, "outputTokens": 1}},
+        **result,
+    }
+    return ("\n".join(json.dumps(e) for e in (init, {"type": "assistant"}, final)) + "\n").encode()
+
+
+def _fake_spawn(argv: Any, stdin: bytes, env: dict[str, str], cwd: str, timeout: float):  # type: ignore[no-untyped-def]
+    return 0, cli_events(), b""
+
+
 @contextlib.contextmanager
-def fake_world(wire: Any = None) -> Iterator[None]:
+def fake_world(wire: Any = None, spawn: Any = None) -> Iterator[None]:
     """Fake keys and a fake wire (the default answers like the providers); nothing else is
     touched, and everything is undone on exit."""
     wire = wire or _fake_wire
     with (
-        mock.patch.dict(os.environ, FAKE_KEYS),
+        mock.patch.dict(
+            os.environ, {**FAKE_KEYS, "AKC_BENCHMARK_ENDPOINT_ALLOWLIST": "api.anthropic.com"}
+        ),
         mock.patch.object(vlm, "post_bytes", wire),
         mock.patch.object(base, "post_bytes", wire),
+        mock.patch.object(claude_cli_headless, "spawn", spawn or _fake_spawn),
+        mock.patch.object(claude_cli_headless, "find_executable", lambda: "claude"),
     ):
         yield
 
 
 def _plan(registry_id: str, root: Path, pages: list[str], per_page_upper: float) -> dict[str, Any]:
     kind, model, path = SPECS[registry_id]
-    hosted = kind == "hosted_api"
+    hosted = kind in ("hosted_api", "subscription")
     _snap, sha = cost_plan.load()
     axis = {"verdict": "not_applicable", "register_entry_id": "dry_run"}
     plan: dict[str, Any] = {
@@ -154,7 +199,7 @@ def _plan(registry_id: str, root: Path, pages: list[str], per_page_upper: float)
                 "id": "ARENA-PRICE-SNAPSHOT-20261130",
                 "sha256": sha,
                 "captured_at": "2026-11-30T00:00:00Z",
-                "basis": "priced",
+                "basis": "unpriced_subscription" if kind == "subscription" else "priced",
             },
         },
         "corpus": {"manifest_sha256": DIGEST, "split": "dev", "holdout_state": "not_applicable"},
@@ -199,7 +244,7 @@ def run_dry(out: Path, *, pages: int = 3) -> dict[str, Any]:
         for p in page_ids:
             (root / f"{p}.png").write_bytes(IMAGE)
         for rid in SPECS:
-            plan = _plan(rid, root, page_ids, 0.05)
+            plan = _plan(rid, root, page_ids, 0.0 if rid == "claude_cli_subscription" else 0.05)
             env = {
                 "envelope_id": ENVELOPE_ID,
                 "cap_usd": 10.0,

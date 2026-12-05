@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from benchmark.runners import anthropic_messages, base
+from benchmark.runners import anthropic_messages, base, claude_cli_headless
 from benchmark.runners.base import RunnerUnavailable, build_provider_payload
 from benchmark.runners.registry import EXTERNAL_RUNNERS
 from benchmark.screen import normalise_v2
@@ -51,6 +51,7 @@ ARM_NORMALISER_PROVIDER = {
     "mistral_ocr_4": "mineru",
     "gemini_4_hydrogen": "mineru",
     "claude_sonnet_5_5": "mineru",
+    "claude_cli_subscription": "mineru",
     "a0_incumbent": "mineru",
     "mineru": "mineru",
     "mineru_vlm": "mineru_vlm",
@@ -108,13 +109,15 @@ def _count(usage: Mapping[str, Any], *names: str) -> int:
 class Arm:
     runner: str  # a key of EXTERNAL_RUNNERS, or "anthropic_messages"
     price: str | None  # key of a snapshot row; pods price by hour from plan["pod_price_key"]
-    kind: str  # "pages" | "tokens" | "pod"
+    kind: str  # "pages" | "tokens" | "pod" | "subscription" (never billed: list-price equivalent)
 
 
 ARMS: dict[str, Arm] = {
     "mistral_ocr_4": Arm("mistral_ocr_4", "mistral-ocr-4-1", "pages"),
     "gemini_4_hydrogen": Arm("gemini_api", "gemini-4-hydrogen", "tokens"),
     "claude_sonnet_5_5": Arm("anthropic_messages", "claude-sonnet-5-5", "tokens"),
+    # A SEPARATE arm from claude_sonnet_5_5 (the API): never merged, never one condition
+    "claude_cli_subscription": Arm("claude_cli_headless", "claude-sonnet-5-5", "subscription"),
     "mineru": Arm("mineru", None, "pod"),
     "mineru_vlm": Arm("mineru_vlm", None, "pod"),
     "ovisocr3": Arm("ovis_ocr3", None, "pod"),
@@ -122,11 +125,11 @@ ARMS: dict[str, Arm] = {
 
 
 def _run_of(arm: Arm) -> Callable[..., dict[str, Any]]:
-    return (
-        anthropic_messages.run
-        if arm.runner == "anthropic_messages"
-        else EXTERNAL_RUNNERS[arm.runner]
-    )
+    if arm.runner == "anthropic_messages":
+        return anthropic_messages.run
+    if arm.runner == "claude_cli_headless":
+        return claude_cli_headless.run
+    return EXTERNAL_RUNNERS[arm.runner]
 
 
 def usd_for(
@@ -142,18 +145,42 @@ def usd_for(
         return (
             round(float(ms) / 3.6e6 * pod_usd_per_hour, 9) if isinstance(ms, (int, float)) else 0.0
         )
-    if not answered or arm.price is None:
-        return 0.0
+    if arm.kind == "subscription" or not answered or arm.price is None:
+        return 0.0  # a subscription call is never billed; see equivalent_usd
     price = price_row(dict(snap), arm.price)
     if arm.kind == "pages":
-        return round(price["usd"] / 1000, 9)
+        return round(float(price["usd"]) / 1000, 9)
     usage = _raw_usage(row)
     if arm.runner == "anthropic_messages":
         n_in, n_out = _count(usage, "input_tokens"), _count(usage, "output_tokens")
     else:  # gemini: thinking tokens are billed as output
         n_in = _count(usage, "promptTokenCount")
         n_out = _count(usage, "candidatesTokenCount", "thoughtsTokenCount")
-    return round((n_in * price["input_usd"] + n_out * price["output_usd"]) / 1e6, 9)
+    return round(float(n_in * price["input_usd"] + n_out * price["output_usd"]) / 1e6, 9)
+
+
+def equivalent_usd(row: Mapping[str, Any], snap: Mapping[str, Any]) -> dict[str, Any]:
+    """What the tokens of one subscription call would cost at list price
+    (``subscription_cli_equivalent``). Input and output only: cache tokens are counted, not priced
+    (the snapshot has no cache rows). NEVER a billed cost, never a ledger amount."""
+    price = price_row(dict(snap), "claude-sonnet-5-5")
+    usage = _receipt(row).get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    n_in, n_out = _count(usage, "input_tokens"), _count(usage, "output_tokens")
+    return {
+        "basis": claude_cli_headless.PRICE_BASIS,
+        "usd": round(float(n_in * price["input_usd"] + n_out * price["output_usd"]) / 1e6, 9),
+        "input_tokens": n_in,
+        "output_tokens": n_out,
+        "cache_tokens_unpriced": _count(
+            usage, "cache_creation_input_tokens", "cache_read_input_tokens"
+        ),
+        "cli_harness_overhead_tokens": claude_cli_headless.CLI_HARNESS_OVERHEAD_TOKENS,
+        "billed": False,
+    }
+
+
+STOP_MARKER = "STOPPED_USAGE_LIMIT"
 
 
 class RunnerProvider:
@@ -173,18 +200,27 @@ class RunnerProvider:
             if not isinstance(key, str):
                 raise Refused("pod arm needs plan.pod_price_key (a snapshot row, e.g. A40)")
             self.pod_usd = float(price_row(snap, key)["usd"])
-        for key in ("corpus_root", "cases", "endpoint"):
+        needed = ("corpus_root", "cases") + (
+            () if self.arm.kind == "subscription" else ("endpoint",)
+        )
+        for key in needed:
             if key not in plan:
                 raise Refused(f"plan.{key} missing")
         self.kwargs = self._kwargs(plan)
         self.store = OutputStore(plan.get("outputs_dir"), registry_id)
+        self.marker = (
+            Path(plan["outputs_dir"]) / registry_id / STOP_MARKER
+            if plan.get("outputs_dir")
+            else None
+        )
+        if self.marker is not None and self.marker.exists():
+            raise Refused("a usage limit stopped this arm earlier; the founder removes the marker")
 
     def _kwargs(self, plan: dict[str, Any]) -> dict[str, Any]:
         cand = plan["candidate"]
-        kw: dict[str, Any] = {
-            "endpoint": plan["endpoint"],
-            "allow_network": plan.get("allow_network") is True,
-        }
+        kw: dict[str, Any] = {"allow_network": plan.get("allow_network") is True}
+        if self.arm.kind != "subscription":
+            kw["endpoint"] = plan["endpoint"]
         if self.arm.kind == "pod":
             kw["revision"] = cand["revision"]
         else:
@@ -207,12 +243,22 @@ class RunnerProvider:
     def run(self, page_id: str) -> PageResult:
         try:
             row = _run_of(self.arm)(self.case(page_id), **self.kwargs)
+        except claude_cli_headless.UsageLimitReached:
+            if self.marker is not None:  # a re-run refuses until the founder clears this
+                self.marker.parent.mkdir(parents=True, exist_ok=True)
+                self.marker.write_text(
+                    "usage limit reached; do not auto-resume\n", encoding="utf-8"
+                )
+            raise
         except RunnerUnavailable as exc:
             if str(exc) != anthropic_messages.UNAVAILABLE:
                 raise  # a refusal of the request itself (gates, shape): stop, do not record
             return PageResult(0.0, "operational", "provider_unavailable")
         usd = usd_for(self.arm, row, self.snap, self.pod_usd)
-        self.store.put(page_id, row)  # raw output first, before anything is scored
+        stored = dict(row)
+        if self.arm.kind == "subscription":
+            stored["subscription_cli_equivalent"] = equivalent_usd(row, self.snap)
+        self.store.put(page_id, stored)  # raw output first, before anything is scored
         if "failure" not in row:
             return PageResult(usd)
         reason = str(row["failure"].get("reason", "unspecified"))

@@ -317,3 +317,70 @@ def test_the_exhaustion_reason_is_the_hosted_stage_one() -> None:
     from benchmark.runners import anthropic_messages as am
 
     assert am.EXHAUSTED == hosted.EXHAUSTED
+
+
+# ---- the subscription arm: separate, unbilled, stops at a usage limit ------------------------
+
+
+def test_the_subscription_arm_reserves_zero_logs_every_call_and_records_the_equivalent(
+    tmp_path: Path,
+) -> None:
+    with dry_run.fake_world():
+        plan = make_plan(tmp_path, "claude_cli_subscription", outputs_dir=str(tmp_path / "raw"))
+        plan["per_page_usd_upper"] = 0.0
+        env = {
+            "envelope_id": dry_run.ENVELOPE_ID,
+            "cap_usd": 0.01,
+            "expires_at": "2099-01-01T00:00:00Z",
+            "phases": ["P2"],
+            "benchmark_id": "SC-1-DRYRUN",
+        }
+        (tmp_path / "env.json").write_text(json.dumps(env), encoding="utf-8")
+        out = runner.execute(
+            plan,
+            tmp_path / "env.json",
+            tmp_path / "ledger.jsonl",
+            environ={runner.ENV_NAME: dry_run.ENVELOPE_ID},
+            now=datetime(2026, 12, 6, tzinfo=UTC),
+        )
+    assert out["usd"] == 0.0 and out["pages"] == 1
+    events = [json.loads(x) for x in (tmp_path / "ledger.jsonl").read_text("utf-8").splitlines()]
+    assert [e["event"] for e in events] == ["reserve", "settle"] and {e["usd"] for e in events} == {
+        0.0
+    }
+    stored = json.loads(
+        next((tmp_path / "raw" / "claude_cli_subscription").glob("*.json")).read_text("utf-8")
+    )
+    eq = stored["subscription_cli_equivalent"]
+    assert eq["basis"] == "subscription_cli_equivalent" and eq["billed"] is False
+    assert eq["usd"] == 0.024 and eq["cache_tokens_unpriced"] == 700
+    assert eq["cli_harness_overhead_tokens"] == 670
+
+
+def test_a_zero_reservation_is_for_a_subscription_only(tmp_path: Path) -> None:
+    plan = make_plan(tmp_path, "claude_sonnet_5_5")
+    plan["per_page_usd_upper"] = 0.0
+    assert any("positive" in e for e in runner.plan_errors(plan))
+    sub = make_plan(tmp_path, "claude_cli_subscription")
+    sub["per_page_usd_upper"] = 0.0
+    assert runner.plan_errors(sub) == []
+
+
+def test_a_usage_limit_stops_the_run_and_leaves_a_marker_that_blocks_a_rerun(
+    tmp_path: Path,
+) -> None:
+    from benchmark.runners import claude_cli_headless as cli
+
+    limit = (
+        json.dumps({"type": "result", "is_error": True, "result": "usage limit reached"}) + "\n"
+    ).encode()
+    spawn = lambda *a, **k: (1, limit, b"")  # noqa: E731
+    with dry_run.fake_world(spawn=spawn):
+        plan = make_plan(tmp_path, "claude_cli_subscription", outputs_dir=str(tmp_path / "raw"))
+        provider = adapters.FACTORIES["claude_cli_subscription"](plan)
+        with pytest.raises(cli.UsageLimitReached):
+            provider.run("p0")
+        marker = tmp_path / "raw" / "claude_cli_subscription" / adapters.STOP_MARKER
+        assert marker.is_file()
+        with pytest.raises(runner.Refused, match="usage limit"):
+            adapters.FACTORIES["claude_cli_subscription"](plan)

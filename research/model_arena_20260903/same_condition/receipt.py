@@ -249,6 +249,13 @@ def validate_benchmark(bench: dict[str, Any], arms: list[dict[str, Any]]) -> lis
         errors.append(
             "preregistration.frozen_at must precede every arm receipt (frozen before the run)"
         )
+    kinds = {a["candidate"]["provider_kind"] == "subscription" for a in present}
+    if len(kinds) > 1:
+        errors.append(
+            "a subscription arm and a non-subscription arm are different conditions "
+            "(transport, system prompt, no sampling control, unbilled cost): "
+            "separate benchmark receipts"
+        )
     if present and not errors:
         try:
             if same_condition_key(present) != bench["same_condition_key"]:
