@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import copy
+import importlib
 import math
 import unittest
 from typing import Any
 
-from akc_absorption.metrics import _SplitMix64
-
 from benchmark.screen import paired_report
 from benchmark.screen.paired_report import INSUFFICIENT, build_report
 from benchmark.w6.v2.grading import wilson_interval
+
+# after the benchmark.screen import above, which makes packages/absorption/src importable
+_SplitMix64 = importlib.import_module("akc_absorption.metrics")._SplitMix64
 
 
 def rec(
@@ -462,3 +464,32 @@ class CoverageTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnittestDiscoverPathTest(unittest.TestCase):
+    """CI runs ``unittest discover``, which has no pytest ``pythonpath``: the screening package
+    must find the (wheel-less) absorption statistics by itself. The child drops every path entry
+    that names ``absorption`` (an editable install or ``.pth`` on a dev PC) before importing, so
+    only the package's own bootstrap can supply it."""
+
+    def test_importing_the_screen_package_finds_akc_absorption_without_site_help(self) -> None:
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[2]
+        code = (
+            "import sys; sys.path[:] = [p for p in sys.path if 'absorption' not in p.lower()];"
+            "sys.path[:0] = [sys.argv[1], sys.argv[1] + '/packages/cir-python/src'];"  # CI: wheel
+            "import benchmark.screen.paired_report as p, akc_absorption;"
+            "print(akc_absorption.__file__)"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", code, str(root)],
+            capture_output=True,
+            text=True,
+            cwd=str(root),
+            check=False,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr[-600:])
+        self.assertIn(str(root / "packages" / "absorption"), done.stdout)
