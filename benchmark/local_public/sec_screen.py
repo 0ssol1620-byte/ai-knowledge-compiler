@@ -606,14 +606,14 @@ def build(
         render = functools.partial(sec_print.print_pdf, loader.verified_path(RENDERER_ENTRY))
 
     subs = _subs(loader)
-    with zipfile.ZipFile(loader.verified_path("sec_submissions_bulk")) as bz:
-        bulk = sec_time.bulk_index(bz)
     c2 = {
         r["adsh"]: r
         for r in map(
             json.loads, loader.verified_path("c2_manifest").read_text("utf-8").splitlines()
         )
     }
+    with zipfile.ZipFile(loader.verified_path("sec_submissions_bulk")) as bz:
+        bulk = sec_time.bulk_index(bz, wanted=c2.keys())  # only this collection's filings are asked
     reserved = reserved_ciks(s for _, s in subs.values())
     banned = reserved | ex_ciks
     reasons: Counter[str] = Counter()
