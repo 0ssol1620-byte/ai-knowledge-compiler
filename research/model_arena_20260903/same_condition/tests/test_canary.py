@@ -794,3 +794,84 @@ def test_n5r_a_non_empty_outputs_dir_or_an_open_page_reservation_is_refused(cfg:
     (cfg.outputs / "mistral_ocr_4" / "x.json").unlink()
     Ledger(cfg.ledger, canary.ENVELOPE_ID, 20).reserve("gemini_4_hydrogen.page", 0.05)
     assert any("open reservation" in p for p in canary.preflight(cfg, ENV_OK, now)[0])
+
+
+# -- review r2 of PR #187 ------------------------------------------------------------------------
+# Every test below failed on head b325512 (the lead kept the red run) and passes on the fix.
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 504, 499, 408, 400])
+@pytest.mark.parametrize("rid", ["gemini_4_hydrogen", "mistral_ocr_4"])
+def test_r2n2_a_non_200_non_429_answer_books_the_upper_bound(
+    cfg: Config, rid: str, status: int
+) -> None:
+    provider, page = _provider(cfg, rid)
+    with dry_run.fake_world(lambda *a, **k: (status, "application/json", b"{}")):
+        res = provider.run(page)
+    assert res.failure == "operational" and res.usd_actual == provider.upper > 0
+    assert f"HTTP {status}" in (res.note or "") and "upper bound" in (res.note or "")
+
+
+def test_r2n2_a_429_answer_stays_unbilled_for_gemini_too(cfg: Config) -> None:
+    provider, page = _provider(cfg, "gemini_4_hydrogen")
+    with dry_run.fake_world(lambda *a, **k: (429, "application/json", b"{}")):
+        res = provider.run(page)
+    assert res.usd_actual == 0.0
+
+
+def test_r2n2_pod_non_200_rows_are_not_booked_per_page(cfg: Config) -> None:
+    arm = canary.arms_table()["mineru"]
+    pages, _ = canary.load_pages(cfg)
+    ids = [canary.page_ref("mineru", pages[0]["doc_id"])]
+    plan = canary.build_plan(
+        arm, cfg, pages, ids, {"endpoint": canary.pod_endpoint(arm, "aaaaaa111")}
+    )
+    row = {"failure": {"reason": "http_500"}, "receipt": {"http_status": 500}}
+    assert adapters.usd_for(arm, row, cost_plan_snapshot(), 0.59, 0.0071) == 0.0
+    assert plan  # the plan itself is valid
+
+
+def cost_plan_snapshot() -> dict[str, Any]:
+    from same_condition import cost_plan
+
+    return cost_plan.load()[0]
+
+
+def test_r2n4_a_second_run_reports_only_itself_and_keeps_the_first_files(cfg: Config) -> None:
+    _with_pods(cfg, datetime.now(UTC))
+    with dry_run.fake_world():
+        assert canary.execute(cfg, ENV_OK) == canary.EXIT_OK
+    first = json.loads((cfg.run_dir / "collection.mistral_ocr_4.json").read_text())
+    cfg2 = dataclasses.replace(cfg, run_dir=cfg.run_dir.parent / "run2")
+    with dry_run.fake_world():
+        assert canary.execute(cfg2, ENV_OK) == canary.EXIT_OK
+    second = json.loads((cfg2.run_dir / "collection.mistral_ocr_4.json").read_text())
+    assert first["pages_done"] == second["pages_done"] == 4
+    assert second["usd_ledger"] == pytest.approx(first["usd_ledger"])
+    assert json.loads((cfg.run_dir / "collection.mistral_ocr_4.json").read_text()) == first
+
+
+def test_r2n4_old_collection_files_in_the_run_dir_are_refused(cfg: Config) -> None:
+    _with_pods(cfg)
+    cfg.run_dir.mkdir(parents=True, exist_ok=True)
+    now = datetime(2026, 12, 7, 12, tzinfo=UTC)
+    for name in (
+        "collection.mistral_ocr_4.json",
+        "RUN_SUMMARY.json",
+        "status.gemini_4_hydrogen.json",
+    ):
+        (cfg.run_dir / name).write_text("{}")
+        assert any(name in p for p in canary.preflight(cfg, ENV_OK, now)[0])
+        (cfg.run_dir / name).unlink()
+
+
+def test_r2n1_the_stop_file_command_is_the_first_line_of_the_run_output(
+    cfg: Config, capsys: Any
+) -> None:
+    _with_pods(cfg, datetime.now(UTC))
+    with dry_run.fake_world():
+        canary.execute(cfg, ENV_OK)
+    first = capsys.readouterr().out.splitlines()[0]
+    assert "STOP" in first and str(cfg.run_dir / canary.STOP_FILE).replace(
+        "\\", "/"
+    ) in first.replace("\\", "/")

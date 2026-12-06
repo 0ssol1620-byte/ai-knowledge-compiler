@@ -132,6 +132,12 @@ def _run_of(arm: Arm) -> Callable[..., dict[str, Any]]:
     return EXTERNAL_RUNNERS[arm.runner]
 
 
+def _maybe_billed(status: object) -> bool:
+    """An HTTP answer that is neither 200 nor 429. Only a 429 (rejected before any work) and a
+    refused connection are provably unbilled; any other status is booked at the upper bound."""
+    return type(status) is int and status not in (200, 429)
+
+
 def usd_for(
     arm: Arm,
     row: Mapping[str, Any],
@@ -149,6 +155,9 @@ def usd_for(
         return (
             round(float(ms) / 3.6e6 * pod_usd_per_hour, 9) if isinstance(ms, (int, float)) else 0.0
         )
+    status = receipt.get("http_status")
+    if arm.kind in ("pages", "tokens") and upper_usd > 0 and _maybe_billed(status):
+        return upper_usd  # a 5xx/504/499/4xx answer after the request left may still be billed
     if arm.kind == "subscription" or not answered or arm.price is None:
         return 0.0  # a subscription call is never billed; see equivalent_usd
     price = price_row(dict(snap), arm.price)
@@ -304,7 +313,13 @@ class RunnerProvider:
         if "failure" not in row:
             return PageResult(usd)
         reason = str(row["failure"].get("reason", "unspecified"))
-        return PageResult(usd, "operational" if is_operational(reason) else "semantic", reason)
+        status = _receipt(row).get("http_status")
+        note = None
+        if self.arm.kind in ("pages", "tokens") and _maybe_billed(status):
+            note = f"may have been billed: HTTP {status}; booked at the upper bound"
+        return PageResult(
+            usd, "operational" if is_operational(reason) else "semantic", reason, note
+        )
 
 
 def _factory(registry_id: str) -> Callable[[dict[str, Any]], RunnerProvider]:

@@ -576,6 +576,14 @@ def preflight(
     for marker in (SIGNAL_MARKER, STOP_FILE):
         if (cfg.run_dir / marker).exists():
             probs.append(f"{marker} exists in the run dir: the founder removes it first")
+    for old in (*cfg.run_dir.glob("collection.*.json"), *cfg.run_dir.glob("status.*.json")):
+        probs.append(
+            f"{old.name} exists in the run dir: it would be overwritten, use a new run dir"
+        )
+    if (cfg.run_dir / "RUN_SUMMARY.json").exists():
+        probs.append(
+            "RUN_SUMMARY.json exists in the run dir: it would be overwritten, use a new run dir"
+        )
     for rid in cfg.arms:
         if any((cfg.outputs / rid).glob("*.json")):
             probs.append(
@@ -737,12 +745,16 @@ def chunks_of(ids: list[str]) -> list[list[str]]:
     return [ids[i:j] for i, j in pairwise(bounds) if j > i]
 
 
-def ledger_view(cfg: Config, arm_id: str) -> dict[str, Any]:
+def ledger_view(cfg: Config, arm_id: str, since_seq: int = 0) -> dict[str, Any]:
     """What the journal says this arm did and paid: the authority for the arm's record, also
     when the arm stopped in the middle of a chunk."""
     events = Ledger(cfg.ledger, ENVELOPE_ID, micro_to_usd(CAP_MICRO)).events
     mine = [
-        e for e in events if e["envelope_id"] == ENVELOPE_ID and e["ref"].startswith(f"{arm_id}.")
+        e
+        for e in events
+        if e["envelope_id"] == ENVELOPE_ID
+        and e["ref"].startswith(f"{arm_id}.")
+        and e["seq"] >= since_seq  # this run only: an earlier attempt is never summed in
     ]
     closed = [e for e in mine if e["event"] in ("settle", "overrun", "release")]
     done = {e["res_id"] for e in closed}
@@ -764,7 +776,11 @@ def ledger_view(cfg: Config, arm_id: str) -> dict[str, Any]:
 
 
 def run_arm(
-    arm: Arm, cfg: Config, pages: list[dict[str, Any]], pod: dict[str, Any] | None
+    arm: Arm,
+    cfg: Config,
+    pages: list[dict[str, Any]],
+    pod: dict[str, Any] | None,
+    since_seq: int = 0,
 ) -> dict[str, Any]:
     ids = [page_ref(arm.rid, p["doc_id"]) for p in pages]
     tot: dict[str, Any] = {"pages": 0, "usd": 0.0, "operational": {}, "semantic": {}}
@@ -832,7 +848,8 @@ def run_arm(
     arm_dir = cfg.outputs / arm.rid
     rec = {
         "canary": CANARY_ID, "arm": arm.rid, "status": status, "why": why,
-        "page_runs_planned": len(ids), **ledger_view(cfg, arm.rid), "retries": counter["retries"],
+        "page_runs_planned": len(ids), "retries": counter["retries"],
+        **ledger_view(cfg, arm.rid, since_seq),
         "plan_usd_per_page": arm.plan_usd, "measured": _measured(arm_dir),
         "raw_outputs_manifest_sha256": _manifest(arm_dir),
         "pins": pin_record(arm),
@@ -883,6 +900,14 @@ def execute(cfg: Config, environ: dict[str, str] | os._Environ[str]) -> int:
     os.environ["AKC_BENCHMARK_ENDPOINT_ALLOWLIST"] = ",".join(sorted(hosts))  # exactly these hosts
     os.environ[runner.ENV_NAME] = ENVELOPE_ID
     cfg.run_dir.mkdir(parents=True, exist_ok=True)
+    since_seq = len(Ledger(cfg.ledger, ENVELOPE_ID, micro_to_usd(CAP_MICRO)).events)
+    stop_path = (cfg.run_dir / STOP_FILE).as_posix()
+    # Ctrl+C through _with_user_env.py kills the child at once; this is the graceful stop
+    print(
+        f"GRACEFUL STOP (no new page, collection files written): "
+        f"py -3.13 -c \"open('{stop_path}', 'w').close()\"  | hard stop: Ctrl+C",
+        flush=True,
+    )
     STOP.clear()
     _MARKER_DIR[:] = [cfg.run_dir]
     saved: dict[int, Any] = {}
@@ -891,7 +916,10 @@ def execute(cfg: Config, environ: dict[str, str] | os._Environ[str]) -> int:
             saved[sig] = signal.signal(sig, _on_signal)
     try:
         with ThreadPoolExecutor(max_workers=len(cfg.arms)) as pool:
-            futures = {a: pool.submit(run_arm, table[a], cfg, pages, pods.get(a)) for a in cfg.arms}
+            futures = {
+                a: pool.submit(run_arm, table[a], cfg, pages, pods.get(a), since_seq)
+                for a in cfg.arms
+            }
             while not all(f.done() for f in futures.values()):
                 wait(list(futures.values()), timeout=1)  # wakes the main thread for signals
             recs = {a: f.result() for a, f in futures.items()}
