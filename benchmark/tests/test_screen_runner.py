@@ -674,12 +674,23 @@ def _scan_seconds(text: str) -> float:
     return time.perf_counter() - started
 
 
+def _assert_scan_bounded(build, label):
+    """Fast path: the absolute budget. On a slow or traced machine (a coverage run is several
+    times slower) judge GROWTH instead of speed: a quarter of the page must cost about a quarter
+    (linear is x4, the quadratic scans this guards against are x16), by the same bound the
+    sibling test test_scan_time_grows_linearly_with_the_page uses."""
+    seconds = _scan_seconds(build(_SCAN_CHARS))
+    if seconds < _SCAN_BUDGET_S:
+        return
+    quarter = _scan_seconds(build(_SCAN_CHARS // 4))
+    assert seconds <= 2 * 4 * quarter + 0.5, (label, quarter, seconds)
+
+
 @pytest.mark.parametrize(
     "fill", [*sorted(set(_ALPHABET)), "1 ", "( ", "- ", "1,", "1억 ", "[(", '"(', "('"]
 )
 def test_every_single_pattern_run_scans_in_linear_time(fill):
-    text = "a" + fill * (_SCAN_CHARS // len(fill)) + "x 1"
-    assert _scan_seconds(text) < _SCAN_BUDGET_S, repr(fill)
+    _assert_scan_bounded(lambda n: "a" + fill * (n // len(fill)) + "x 1", repr(fill))
 
 
 @settings(max_examples=40, deadline=None)
@@ -691,8 +702,7 @@ def test_every_single_pattern_run_scans_in_linear_time(fill):
 @example(head="-", fill=" ", tail="x")
 @example(head="$", fill="\n", tail="x")
 def test_property_scan_time_is_bounded(head, fill, tail):
-    text = head + fill * (_SCAN_CHARS // len(fill)) + tail
-    assert _scan_seconds(text) < _SCAN_BUDGET_S, (head, fill, tail)
+    _assert_scan_bounded(lambda n: head + fill * (n // len(fill)) + tail, (head, fill, tail))
 
 
 # --- Korean 만-grouped spacing (orthography art. 44): a bare digit group after a spaced unit
@@ -1096,12 +1106,14 @@ def _best_seconds(kind: str, text: str) -> float:
         "nested-closed-mixed",
     ],
 )
-def test_scan_time_grows_linearly_to_one_megabyte(fill, kind):
+def test_scan_time_grows_linearly_with_the_page(fill, kind):
+    # 64 KB to 256 KB: the same x4 step as the former 256 KB to 1 MB, a quarter of the work (this
+    # test is 32 cases x 3 kinds and ran for minutes under the coverage run). The slack scales
+    # with the size so the detection power is unchanged: a quadratic scan is x16 at any size.
     small, large = (
-        _best_seconds(kind, "a" + fill * (size // len(fill)) + "x 1")
-        for size in (256_000, 1_024_000)
+        _best_seconds(kind, "a" + fill * (size // len(fill)) + "x 1") for size in (64_000, 256_000)
     )
-    assert large <= 2 * 4 * small + 0.5, (kind, fill, small, large)
+    assert large <= 2 * 4 * small + 0.125, (kind, fill, small, large)
 
 
 # --- No regular expression and no normalisation reads a token. -------------------------------
@@ -3416,3 +3428,19 @@ def test_a_scaled_number_is_refused_next_to_a_group_with_a_mark():
                         if got != want:
                             wrong.append((text, got))
     assert not wrong, (len(wrong), wrong[:20])
+
+
+def test_a_slow_machine_is_judged_by_growth_not_speed(monkeypatch):
+    # a traced (coverage) run: every scan is over budget, so growth decides
+    monkeypatch.setattr(sys.modules[__name__], "_scan_seconds", lambda text: len(text) / 20_000)
+    _assert_scan_bounded(lambda n: "a" * n, "linear but slow")
+    monkeypatch.setattr(
+        sys.modules[__name__], "_scan_seconds", lambda text: (len(text) / 40_000) ** 2
+    )
+    with pytest.raises(AssertionError, match="quadratic"):
+        _assert_scan_bounded(lambda n: "a" * n, "quadratic")
+
+
+def test_a_fast_machine_keeps_the_absolute_budget(monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "_scan_seconds", lambda text: 0.2)
+    _assert_scan_bounded(lambda n: "a" * n, "fast")
