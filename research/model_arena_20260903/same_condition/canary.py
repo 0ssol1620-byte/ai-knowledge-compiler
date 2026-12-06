@@ -53,6 +53,7 @@ CAP_MICRO = 20_000_000  # USD 20, the founder-confirmed hard cap of the first ca
 MANIFEST_FILE_SHA256 = "bcdfbc87f5c3bba71fe7f79ad051c480560cc37ca89e1a42671234854b92c324"
 MANIFEST_DIGEST = "sha256:c7c109cd0c33e65db9b4940322af72404b1b88eb4ee1f481fd3dfc6a60d9502b"
 N_SOURCE = 60
+READER_V1_SHA256 = "sha256:ad0426213092ae4ce1e00796c07204524442db2f1310995ea4c01ed52d98d8e3"
 FIRST_N, CHUNK = 30, 15  # stop-test window; later chunks only exist to check pod lifetimes
 MAX_OPERATIONAL_RATE, COST_MULTIPLE = 0.25, 3.0
 POD_LIFETIME_H = 2.0  # canary lifetime cap (plan: canary 2 h, run 4 h, 6 h absolute)
@@ -247,8 +248,13 @@ def page_ref(arm: str, doc_id: str) -> str:
 
 
 def pins() -> dict[str, Any]:
-    from benchmark.screen import select_5h  # the frozen reader's digest, as the S4 recipe pins it
+    from benchmark.screen import critical_fields  # the frozen reader, as the S4 recipe pins it
 
+    reader = _sha(Path(critical_fields.__file__).read_bytes())
+    if reader != READER_V1_SHA256:
+        raise runner.Refused(
+            "critical_fields.py is not reader v1: the evaluator pin would be false"
+        )
     spec = json.dumps(vlm.render_settings(), sort_keys=True).encode()
     return {
         "render": {"dpi": 144, "format": "png", "spec_sha256": _sha(spec)},
@@ -258,7 +264,7 @@ def pins() -> dict[str, Any]:
         "evaluator": {
             "id": "reader-v1",
             "revision": "critical_fields.py",
-            "sha256": select_5h.READER_V1_SHA256,
+            "sha256": reader,
         },
     }
 
