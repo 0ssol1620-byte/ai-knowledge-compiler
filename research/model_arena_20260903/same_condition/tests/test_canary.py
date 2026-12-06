@@ -5,16 +5,19 @@ No network, no key, no pod: the fake wire and fake CLI of ``dry_run`` answer eve
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
+import signal
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from pypdf import PdfWriter
-from same_condition import canary, dry_run, runner
+from same_condition import adapters, canary, dry_run, runner
 from same_condition.canary import Config
 from same_condition.ledger import BudgetExceeded, Ledger
 
@@ -361,3 +364,433 @@ def test_a_pod_past_its_lifetime_cap_stops_its_arm(cfg: Config) -> None:
     cfg.run_dir.mkdir(parents=True, exist_ok=True)
     rec = canary.run_arm(arm, cfg, pages, pod)
     assert rec["status"] == "STOPPED_POD_LIFETIME" and rec["pages_done"] == 0
+
+
+# -- review r1 of PR #187 --------------------------------------------------
+# Every test below failed on head 1d98856 (the lead kept the red run) and passes on the fix.
+
+
+def _sha_text(text: str) -> str:
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+def _strings(node: Any) -> list[str]:
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, dict):
+        return [s for v in node.values() for s in _strings(v)]
+    if isinstance(node, list):
+        return [s for v in node for s in _strings(v)]
+    return []
+
+
+def _send(cfg: Config, rid: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run ONE page through the real adapter and return (the plan's conditions, what was sent)."""
+    pages, _ = canary.load_pages(cfg)
+    arm = canary.arms_table()[rid]
+    pod = {"endpoint": canary.pod_endpoint(arm, "aaaaaa111")} if arm.kind == "self_hosted" else None
+    ids = [canary.page_ref(rid, pages[0]["doc_id"])]
+    plan = canary.build_plan(arm, cfg, pages, ids, pod)
+    seen: dict[str, Any] = {}
+
+    def wire(
+        config: Any, body: bytes, headers: dict[str, str], **kw: Any
+    ) -> tuple[int, str, bytes]:
+        seen["body"] = json.loads(body)
+        return dry_run._fake_wire(config, body, headers, **kw)
+
+    def spawn(argv: Any, stdin: bytes, env: dict[str, str], cwd: str, timeout: float) -> Any:
+        seen["argv"] = list(argv)
+        seen["stdin"] = [json.loads(x) for x in stdin.decode().splitlines() if x.strip()]
+        return dry_run._fake_spawn(argv, stdin, env, cwd, timeout)
+
+    with dry_run.fake_world(wire, spawn):
+        adapters.RunnerProvider(rid, plan).run(ids[0])
+    return plan["conditions"], seen
+
+
+def _cond_max(cond: dict[str, Any]) -> Any:
+    return cond["decoding"]["max_output_tokens"]
+
+
+# -- B1: each arm's pin is what that arm's adapter really sends --------------------------------
+
+
+def test_b1_mistral_sends_no_prompt_and_pins_none(cfg: Config) -> None:
+    cond, seen = _send(cfg, "mistral_ocr_4")
+    assert set(seen["body"]) == {"model", "document", "include_image_base64"}  # no prompt field
+    assert seen["body"]["document"]["image_url"].startswith("data:image/png;base64,")
+    assert cond["input_mode"] == "page_image_png"
+    assert cond["prompt"]["id"] == "none" and cond["prompt"]["sha256"] == _sha_text("none")
+    assert _cond_max(cond) is None
+
+
+@pytest.mark.parametrize("rid", ["mineru", "mineru_vlm"])
+def test_b1_c0_c3_receive_the_pdf_and_pin_native_pdf_without_prompt(cfg: Config, rid: str) -> None:
+    cond, seen = _send(cfg, rid)
+    source = seen["body"]["source"]
+    assert source["content_type"] == "application/pdf"  # the PDF travels, no PC-side render
+    assert not {"prompt", "messages", "generation"} & set(seen["body"])
+    assert cond["input_mode"] == "native_pdf" and "render" not in cond
+    assert cond["prompt"]["id"] == "none"
+    assert _cond_max(cond) is None and cond["decoding"]["temperature"] is None
+
+
+def test_b1_c7_pins_its_own_prompt_and_16384_cap(cfg: Config) -> None:
+    cond, seen = _send(cfg, "ovisocr3")
+    sent = {_sha_text(s) for s in _strings(seen["body"]["messages"])}
+    assert cond["prompt"]["sha256"] in sent  # the pinned prompt is a string that was sent
+    assert cond["prompt"]["id"] != "vlm.GENERIC_PROMPT"
+    assert seen["body"]["max_tokens"] == 16384 == _cond_max(cond)
+    assert seen["body"]["temperature"] == cond["decoding"]["temperature"] == 0
+    assert cond["input_mode"] == "page_image_png"
+
+
+def test_b1_gemini_pin_equals_the_request(cfg: Config) -> None:
+    cond, seen = _send(cfg, "gemini_4_hydrogen")
+    parts = seen["body"]["contents"][0]["parts"]
+    assert cond["prompt"]["sha256"] in {_sha_text(p["text"]) for p in parts if "text" in p}
+    gen = seen["body"]["generationConfig"]
+    assert gen["maxOutputTokens"] == _cond_max(cond)
+    assert gen["temperature"] == cond["decoding"]["temperature"]
+    assert cond["input_mode"] == "page_image_png"
+
+
+def test_b1_cli_pin_equals_the_stream_json_it_sends(cfg: Config) -> None:
+    cond, seen = _send(cfg, "claude_cli_subscription")
+    text = [s for s in _strings(seen["stdin"]) if s.strip()]
+    assert cond["prompt"]["sha256"] in {_sha_text(s) for s in text}
+    assert cond["decoding"]["temperature"] is None  # the CLI has no temperature flag
+    assert cond["decoding"]["max_output_tokens"] is None
+    assert cond["input_mode"] == "page_image_png"
+    assert "--system-prompt" in seen["argv"]
+
+
+def test_b1_every_arm_condition_set_is_a_valid_plan(cfg: Config) -> None:
+    pages, _ = canary.load_pages(cfg)
+    for rid, arm in canary.arms_table().items():
+        plan = canary.build_plan(arm, cfg, pages, [canary.page_ref(rid, pages[0]["doc_id"])], None)
+        assert runner.plan_errors(plan) == []
+
+
+def test_b1_collection_records_the_arms_own_pins(cfg: Config) -> None:
+    _with_pods(cfg, datetime.now(UTC))
+    with dry_run.fake_world():
+        assert canary.execute(cfg, ENV_OK) == canary.EXIT_OK
+    recs = {a: json.loads((cfg.run_dir / f"collection.{a}.json").read_text()) for a in cfg.arms}
+    prompts = {a: r["pins"]["prompt"]["id"] for a, r in recs.items()}
+    assert prompts["mistral_ocr_4"] == prompts["mineru"] == prompts["mineru_vlm"] == "none"
+    assert (
+        len({r["pins"]["prompt"]["sha256"] for r in recs.values()}) == 3
+    )  # none, generic, C7's own
+    assert recs["mineru"]["pins"]["input_mode"] == "native_pdf"
+    assert recs["ovisocr3"]["pins"]["decoding"]["max_output_tokens"] == 16384
+    assert recs["gemini_4_hydrogen"]["pins"]["runner_config_sha256"].startswith("sha256:")
+
+
+# -- N1: a call that may have been billed is never booked at 0 on a paid hosted arm ------------
+
+
+def _provider(cfg: Config, rid: str) -> tuple[adapters.RunnerProvider, str]:
+    pages, _ = canary.load_pages(cfg)
+    ids = [canary.page_ref(rid, pages[0]["doc_id"])]
+    arm = canary.arms_table()[rid]
+    plan = canary.build_plan(arm, cfg, pages, ids, None)
+    return adapters.RunnerProvider(rid, plan), ids[0]
+
+
+def _raises(cause: BaseException | None) -> Any:
+    def wire(config: Any, body: bytes, headers: dict[str, str], **kw: Any) -> Any:
+        exc = runner_unavailable()
+        raise exc from cause
+
+    return wire
+
+
+def runner_unavailable() -> Exception:
+    from benchmark.runners.base import RunnerUnavailable
+
+    return RunnerUnavailable("benchmark provider is unavailable")
+
+
+@pytest.mark.parametrize("rid", ["gemini_4_hydrogen", "mistral_ocr_4"])
+@pytest.mark.parametrize("cause", [TimeoutError(), ConnectionResetError(), OSError("x")])
+def test_n1_timeout_or_reset_books_the_upper_bound(cfg: Config, rid: str, cause: Exception) -> None:
+    provider, page = _provider(cfg, rid)
+    with dry_run.fake_world(_raises(cause)):
+        res = provider.run(page)
+    assert res.failure == "operational" and res.usd_actual == provider.upper > 0
+    assert "may have been billed" in (res.note or "")
+
+
+def test_n1_connection_refused_is_provably_unsent_and_says_so(cfg: Config) -> None:
+    provider, page = _provider(cfg, "gemini_4_hydrogen")
+    with dry_run.fake_world(_raises(ConnectionRefusedError())):
+        res = provider.run(page)
+    assert res.usd_actual == 0.0 and "provably unsent" in (res.note or "")
+
+
+def test_n1_a_429_answer_is_not_billed(cfg: Config) -> None:
+    provider, page = _provider(cfg, "mistral_ocr_4")
+    with dry_run.fake_world(lambda *a, **k: (429, "application/json", b"{}")):
+        res = provider.run(page)
+    assert res.usd_actual == 0.0 and "429" in (res.note or "")
+
+
+def test_n1_a_partial_200_body_books_the_upper_bound(cfg: Config) -> None:
+    provider, page = _provider(cfg, "gemini_4_hydrogen")
+    with dry_run.fake_world(lambda *a, **k: (200, "application/json", b'{"candidates": [{"fin')):
+        res = provider.run(page)
+    assert res.failure is not None and res.usd_actual == provider.upper
+
+
+def test_n1_pod_arms_are_not_booked_per_page_on_unavailability(cfg: Config) -> None:
+    arm = canary.arms_table()["mineru"]
+    pages, _ = canary.load_pages(cfg)
+    ids = [canary.page_ref("mineru", pages[0]["doc_id"])]
+    plan = canary.build_plan(
+        arm, cfg, pages, ids, {"endpoint": canary.pod_endpoint(arm, "aaaaaa111")}
+    )
+    with dry_run.fake_world(_raises(TimeoutError())):
+        res = adapters.RunnerProvider("mineru", plan).run(ids[0])
+    assert res.usd_actual == 0.0  # the pod's hours are booked on the pod reservation
+
+
+def test_n1_the_journal_carries_the_reason(cfg: Config) -> None:
+    pages, _ = canary.load_pages(cfg)
+    arm = canary.arms_table()["gemini_4_hydrogen"]
+    ids = [canary.page_ref(arm.rid, pages[0]["doc_id"])]
+    cfg.run_dir.mkdir(parents=True, exist_ok=True)
+    canary.os.environ[runner.ENV_NAME] = canary.ENVELOPE_ID
+    with dry_run.fake_world(_raises(TimeoutError())):
+        runner.execute(canary.build_plan(arm, cfg, pages, ids, None), cfg.envelope, cfg.ledger)
+    events = [json.loads(x) for x in cfg.ledger.read_text().splitlines()]
+    settle = next(e for e in events if e["event"] == "settle")
+    assert settle["usd_micro"] == round(arm.upper_usd * 1e6)
+    assert "may have been billed" in settle["note"]
+
+
+# -- N2: signals stop every arm between pages and leave a marker ---------------------------------
+
+
+def test_n2_sigint_stops_all_arms_and_writes_the_marker(
+    cfg: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_pods(cfg, datetime.now(UTC))
+    monkeypatch.setattr(canary, "FIRST_N", 2)
+    monkeypatch.setattr(canary, "PIN_PROBE", 1, raising=False)
+    inner = dry_run._fake_wire
+    calls = {"n": 0}
+
+    def wire(config: Any, body: bytes, headers: dict[str, str], **kw: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 3:
+            signal.raise_signal(signal.SIGINT)  # what Ctrl+C does
+        if calls["n"] >= 3:
+            time.sleep(1.3)  # the main thread wakes every second and runs the handler
+        return inner(config, body, headers, **kw)
+
+    before = signal.getsignal(signal.SIGINT)
+    with dry_run.fake_world(wire):
+        code = canary.execute(cfg, ENV_OK)
+    assert code == canary.EXIT_STOPPED
+    assert signal.getsignal(signal.SIGINT) is before  # handlers restored
+    assert (cfg.run_dir / "STOPPED_BY_SIGNAL").is_file()
+    states = {a: json.loads((cfg.run_dir / f"collection.{a}.json").read_text()) for a in cfg.arms}
+    assert any(r["status"] == "STOPPED_SIGNAL" for r in states.values())
+    assert all(
+        r["pages_done"] < r["page_runs_planned"]
+        for r in states.values()
+        if r["status"] != "COMPLETED"
+    )
+    open_refs = Ledger(cfg.ledger, canary.ENVELOPE_ID, 20).open_refs()
+    assert all(r.startswith("pod:") for r in open_refs)  # nothing in flight was left open
+
+
+def test_n2_the_handler_sets_the_event_for_sigterm_too(cfg: Config) -> None:
+    canary.STOP.clear()
+    canary._on_signal(signal.SIGTERM, None)
+    assert canary.STOP.is_set()
+    canary.STOP.clear()
+
+
+def test_n2_a_stop_marker_blocks_a_new_launch(cfg: Config) -> None:
+    _with_pods(cfg, datetime.now(UTC))
+    cfg.run_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.run_dir / "STOPPED_BY_SIGNAL").write_text("x")
+    assert any(
+        "STOPPED_BY_SIGNAL" in p for p in canary.preflight(cfg, ENV_OK, datetime.now(UTC))[0]
+    )
+
+
+def test_n2_a_stop_file_between_pages_ends_the_arms(
+    cfg: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_pods(cfg, datetime.now(UTC))
+    inner = dry_run._fake_wire
+
+    def wire(config: Any, body: bytes, headers: dict[str, str], **kw: Any) -> Any:
+        if config.provider == "mistral_ocr_4":
+            (cfg.run_dir / canary.STOP_FILE).write_text("now")  # the founder touches STOP
+        return inner(config, body, headers, **kw)
+
+    with dry_run.fake_world(wire):
+        code = canary.execute(cfg, ENV_OK)
+    assert code == canary.EXIT_STOPPED
+    rec = json.loads((cfg.run_dir / "collection.mistral_ocr_4.json").read_text())
+    assert rec["status"] == "STOPPED_SIGNAL" and rec["pages_done"] == 1
+
+
+def test_n2_a_stop_file_present_at_launch_is_refused(cfg: Config) -> None:
+    _with_pods(cfg, datetime.now(UTC))
+    cfg.run_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.run_dir / canary.STOP_FILE).write_text("now")
+    assert canary.execute(cfg, ENV_OK) == canary.EXIT_REFUSED
+
+
+# -- N3: a stopped arm reports what was really done and paid ------------------------------------
+
+
+def test_n3_mid_chunk_failure_reports_the_pages_already_paid(
+    cfg: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_pods(cfg, datetime.now(UTC))
+    monkeypatch.setattr(canary, "FIRST_N", 3)
+    monkeypatch.setattr(canary, "PIN_PROBE", 3, raising=False)
+    inner = dry_run._fake_wire
+    seen = {"n": 0}
+
+    def wire(config: Any, body: bytes, headers: dict[str, str], **kw: Any) -> Any:
+        if config.provider == "mistral_ocr_4":
+            seen["n"] += 1
+            if seen["n"] == 2:
+                raise ValueError("boom")  # not an outage: the run cannot go on
+        return inner(config, body, headers, **kw)
+
+    with dry_run.fake_world(wire):
+        canary.execute(cfg, ENV_OK)
+    rec = json.loads((cfg.run_dir / "collection.mistral_ocr_4.json").read_text())
+    assert rec["status"].startswith("STOPPED_")
+    assert rec["pages_done"] == 1 and rec["usd_ledger"] == pytest.approx(0.004)
+    assert rec["open_reserved_usd"] == pytest.approx(0.005)  # the aborted call stays counted
+    assert rec["measured"]["rows"] == 1
+
+
+# -- N4: pins are checked before the first paid page --------------------------------------------
+
+
+def test_n4_a_pin_the_runner_refuses_is_a_preflight_blocker(
+    cfg: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_pods(cfg)
+    table = canary.arms_table()
+    bad = dataclasses.replace(table["mistral_ocr_4"], model_id="mistral-ocr-9-9", revision="x1")
+    monkeypatch.setattr(canary, "arms_table", lambda: {**table, "mistral_ocr_4": bad})
+    probs = canary.preflight(cfg, ENV_OK, datetime(2026, 12, 7, 12, tzinfo=UTC))[0]
+    assert any("mistral_ocr_4" in p and "pin" in p for p in probs)
+
+
+def test_n4_a_wrong_served_model_stops_after_the_first_probe_page(
+    cfg: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_pods(cfg, datetime.now(UTC))
+    monkeypatch.setattr(canary, "FIRST_N", 3)
+    monkeypatch.setattr(canary, "PIN_PROBE", 1, raising=False)
+    inner = dry_run._fake_wire
+
+    def wire(config: Any, body: bytes, headers: dict[str, str], **kw: Any) -> Any:
+        status, ctype, raw = inner(config, body, headers, **kw)
+        if config.provider == "gemini_api":
+            raw = raw.replace(b"gemini-4-hydrogen", b"gemini-4-other")
+        return status, ctype, raw
+
+    with dry_run.fake_world(wire):
+        canary.execute(cfg, ENV_OK)
+    rec = json.loads((cfg.run_dir / "collection.gemini_4_hydrogen.json").read_text())
+    assert rec["status"] == "STOPPED_TEST" and rec["pages_done"] == 1
+
+
+# -- N5: pods ------------------------------------------------------------------------------------
+
+
+def _pod_wire(fail_first: int, latency_ms: int | None = None) -> Any:
+    inner = dry_run._fake_wire
+    state = {"n": 0}
+
+    def wire(config: Any, body: bytes, headers: dict[str, str], **kw: Any) -> Any:
+        if config.provider == "mineru":
+            state["n"] += 1
+            if state["n"] <= fail_first:
+                return 502, "text/plain", b"bad gateway"
+            status, ctype, raw = inner(config, body, headers, **kw)
+            if latency_ms is not None:
+                doc = json.loads(raw)
+                doc["metrics"]["latency_ms"] = latency_ms
+                raw = json.dumps(doc).encode()
+            return status, ctype, raw
+        return inner(config, body, headers, **kw)
+
+    return wire
+
+
+def test_n5_one_non_200_is_retried_once_and_the_arm_goes_on(cfg: Config) -> None:
+    _with_pods(cfg, datetime.now(UTC))
+    with dry_run.fake_world(_pod_wire(fail_first=1)):
+        canary.execute(cfg, ENV_OK)
+    rec = json.loads((cfg.run_dir / "collection.mineru.json").read_text())
+    assert rec["status"] == "COMPLETED" and rec["pages_done"] == 4
+    assert rec["retries"] == 1
+
+
+def test_n5_two_non_200_in_a_row_stop_the_arm_with_its_own_reason(cfg: Config) -> None:
+    _with_pods(cfg, datetime.now(UTC))
+    with dry_run.fake_world(_pod_wire(fail_first=2)):
+        canary.execute(cfg, ENV_OK)
+    rec = json.loads((cfg.run_dir / "collection.mineru.json").read_text())
+    assert rec["status"] == "STOPPED_POD_NON200" and "non-200" in rec["why"]
+    assert rec["pages_done"] == 0
+
+
+def test_n5_a_slow_page_has_its_own_stop_reason_not_budget(cfg: Config) -> None:
+    _with_pods(cfg, datetime.now(UTC))
+    with dry_run.fake_world(_pod_wire(fail_first=0, latency_ms=120_000)):
+        canary.execute(cfg, ENV_OK)
+    rec = json.loads((cfg.run_dir / "collection.mineru.json").read_text())
+    assert rec["status"] == "STOPPED_PAGE_OVER_RESERVATION"
+    assert "reservation" in rec["why"]
+
+
+def test_n5_the_cap_itself_is_still_stopped_budget(
+    cfg: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*a: Any, **k: Any) -> Any:
+        raise BudgetExceeded("reserve would take committed past cap")
+
+    monkeypatch.setattr(runner, "execute", refuse)
+    pages, _ = canary.load_pages(cfg)
+    cfg.run_dir.mkdir(parents=True, exist_ok=True)
+    rec = canary.run_arm(canary.arms_table()["mistral_ocr_4"], cfg, pages, None)
+    assert rec["status"] == "STOPPED_BUDGET" and "cap" in rec["why"]
+
+
+# -- smaller review points ----------------------------------------------------------------------
+
+
+def test_n9_a_pod_endpoint_that_is_not_the_recomputed_one_is_refused(cfg: Config) -> None:
+    _with_pods(cfg)
+    rows = canary.read_pods(cfg.pods)
+    rows[0] = {**rows[0], "endpoint": "https://evil.example.com/parse"}
+    cfg.pods.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    probs = canary.preflight(cfg, ENV_OK, datetime(2026, 12, 7, 12, tzinfo=UTC))[0]
+    assert any("endpoint" in p for p in probs)
+
+
+def test_n5r_a_non_empty_outputs_dir_or_an_open_page_reservation_is_refused(cfg: Config) -> None:
+    _with_pods(cfg)
+    (cfg.outputs / "mistral_ocr_4").mkdir(parents=True)
+    (cfg.outputs / "mistral_ocr_4" / "x.json").write_text("{}")
+    now = datetime(2026, 12, 7, 12, tzinfo=UTC)
+    assert any("outputs" in p for p in canary.preflight(cfg, ENV_OK, now)[0])
+    (cfg.outputs / "mistral_ocr_4" / "x.json").unlink()
+    Ledger(cfg.ledger, canary.ENVELOPE_ID, 20).reserve("gemini_4_hydrogen.page", 0.05)
+    assert any("open reservation" in p for p in canary.preflight(cfg, ENV_OK, now)[0])

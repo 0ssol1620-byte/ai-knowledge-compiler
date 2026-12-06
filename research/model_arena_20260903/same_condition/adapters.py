@@ -133,7 +133,11 @@ def _run_of(arm: Arm) -> Callable[..., dict[str, Any]]:
 
 
 def usd_for(
-    arm: Arm, row: Mapping[str, Any], snap: Mapping[str, Any], pod_usd_per_hour: float
+    arm: Arm,
+    row: Mapping[str, Any],
+    snap: Mapping[str, Any],
+    pod_usd_per_hour: float,
+    upper_usd: float = 0.0,
 ) -> float:
     """Actual USD of one call. A call that never reached the provider costs nothing; an answer
     that was a refusal or a cutoff is still billed. Pods bill by wall time, and the pod's own
@@ -156,6 +160,10 @@ def usd_for(
     else:  # gemini: thinking tokens are billed as output
         n_in = _count(usage, "promptTokenCount")
         n_out = _count(usage, "candidatesTokenCount", "thoughtsTokenCount")
+    if n_in == 0 and n_out == 0 and upper_usd > 0:
+        return (
+            upper_usd  # an answered call whose usage cannot be read (partial body): may be billed
+        )
     return round(float(n_in * price["input_usd"] + n_out * price["output_usd"]) / 1e6, 9)
 
 
@@ -215,6 +223,7 @@ class RunnerProvider:
         for key in needed:
             if key not in plan:
                 raise Refused(f"plan.{key} missing")
+        self.upper = float(plan["per_page_usd_upper"])
         self.kwargs = self._kwargs(plan)
         self.store = OutputStore(plan.get("outputs_dir"), registry_id)
         self.marker = (
@@ -224,6 +233,30 @@ class RunnerProvider:
         )
         if self.marker is not None and self.marker.exists():
             raise Refused("a usage limit stopped this arm earlier; the founder removes the marker")
+
+    def _unavailable(self, exc: RunnerUnavailable) -> PageResult:
+        """A call that did not come back. On a PAID hosted arm it may still have been billed
+        (timeout, reset, partial read), so it books the reserved UPPER bound, like
+        ``Ledger.release``. Only two cases are provably unbilled: the connection was refused
+        (nothing was sent) and the provider answered 429 (no ``__cause__``: a status, not an
+        exception). Both are journalled as such."""
+        if self.arm.kind not in ("pages", "tokens"):
+            return PageResult(0.0, "operational", "provider_unavailable")
+        cause = exc.__cause__
+        if cause is None:
+            return PageResult(
+                0.0, "operational", "provider_unavailable", "provider answered 429: not billed"
+            )
+        if isinstance(cause, ConnectionRefusedError):
+            return PageResult(
+                0.0, "operational", "provider_unavailable", "provably unsent: connection refused"
+            )
+        return PageResult(
+            self.upper,
+            "operational",
+            "provider_unavailable_maybe_billed",
+            f"may have been billed: {type(cause).__name__}; booked at the upper bound",
+        )
 
     def _kwargs(self, plan: dict[str, Any]) -> dict[str, Any]:
         cand = plan["candidate"]
@@ -262,8 +295,8 @@ class RunnerProvider:
         except RunnerUnavailable as exc:
             if str(exc) != anthropic_messages.UNAVAILABLE:
                 raise  # a refusal of the request itself (gates, shape): stop, do not record
-            return PageResult(0.0, "operational", "provider_unavailable")
-        usd = usd_for(self.arm, row, self.snap, self.pod_usd)
+            return self._unavailable(exc)
+        usd = usd_for(self.arm, row, self.snap, self.pod_usd, self.upper)
         stored = dict(row)
         if self.arm.kind == "subscription":
             stored["subscription_cli_equivalent"] = equivalent_usd(row, self.snap)

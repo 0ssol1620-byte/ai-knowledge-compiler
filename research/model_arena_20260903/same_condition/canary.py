@@ -32,18 +32,22 @@ import json
 import math
 import os
 import re
+import signal
 import sys
-from concurrent.futures import ThreadPoolExecutor
+import threading
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from benchmark.runners import claude_cli_headless, gemini_api, vlm
+from benchmark.runners import claude_cli_headless, gemini_api, mistral_ocr, ovis_ocr3, vlm
+from benchmark.runners.base import RunnerUnavailable
 
 from . import adapters, cost_plan, credscan, runner
-from .ledger import BudgetExceeded, Ledger, micro_to_usd, usd_to_micro
+from .ledger import BudgetExceeded, Ledger, SettlementExceeded, micro_to_usd, usd_to_micro
 
 CANARY_ID = "RTR-10"
 ENVELOPE_ID = "ARENA-SC1-P2-RTR10"
@@ -55,16 +59,23 @@ MANIFEST_DIGEST = "sha256:c7c109cd0c33e65db9b4940322af72404b1b88eb4ee1f481fd3dfc
 N_SOURCE = 60
 READER_V1_SHA256 = "sha256:ad0426213092ae4ce1e00796c07204524442db2f1310995ea4c01ed52d98d8e3"
 FIRST_N, CHUNK = 30, 15  # stop-test window; later chunks only exist to check pod lifetimes
+PIN_PROBE = 2  # the first chunk: a wrong served model id is seen after 2 paid pages, not 30
+NON200 = "provider returned a non-200 HTTP status"  # base.external_exchange
+SIGNAL_MARKER = "STOPPED_BY_SIGNAL"  # a re-run refuses until the founder removes it
+STOP_FILE = "STOP"  # touch it in the run dir to end every arm between pages
+STOP = threading.Event()
 MAX_OPERATIONAL_RATE, COST_MULTIPLE = 0.25, 3.0
 POD_LIFETIME_H = 2.0  # canary lifetime cap (plan: canary 2 h, run 4 h, 6 h absolute)
 POD_START_MAX_AGE_H = 0.75  # a pod older than this at start cannot finish 120 pages inside its cap
 INVENTORY_MAX_AGE = timedelta(minutes=15)
 A40_PRICE_KEY = "runpod-pod-a40-secure"
 SNAPSHOT_ID = "ARENA-PRICE-SNAPSHOT-20261130"
-SCHEMA_ID = "sc1-page-markdown-v1"
-SCHEMA_TEXT = (
-    "one page image -> Markdown text; failure = operational (request) or semantic (answer)"
-)
+GEMINI_THINKING = {"thinkingLevel": "LOW"}  # as hosted-arm-v1.yaml pinned it
+GEMINI_MEDIA = "MEDIA_RESOLUTION_HIGH"
+FALLBACK_SCHEMA = {
+    "gemini_4_hydrogen": "gemini_generate_content_v1beta",
+    "ovisocr3": "openai_chat_completions",
+}
 _ID = re.compile(r"[a-z0-9]{6,40}")
 EXIT_OK, EXIT_REFUSED, EXIT_BUDGET, EXIT_STOPPED, EXIT_SCAN = 0, 2, 3, 4, 5
 
@@ -247,7 +258,8 @@ def page_ref(arm: str, doc_id: str) -> str:
 # -- plans --------------------------------------------------------------------------------------
 
 
-def pins() -> dict[str, Any]:
+def shared_pins() -> dict[str, Any]:
+    """Pins that are really common to every arm: how the answer is normalised and read."""
     from benchmark.screen import critical_fields  # the frozen reader, as the S4 recipe pins it
 
     reader = _sha(Path(critical_fields.__file__).read_bytes())
@@ -255,18 +267,92 @@ def pins() -> dict[str, Any]:
         raise runner.Refused(
             "critical_fields.py is not reader v1: the evaluator pin would be false"
         )
-    spec = json.dumps(vlm.render_settings(), sort_keys=True).encode()
     return {
-        "render": {"dpi": 144, "format": "png", "spec_sha256": _sha(spec)},
-        "prompt": {"id": "vlm.GENERIC_PROMPT", "sha256": _sha(vlm.GENERIC_PROMPT.encode())},
-        "schema": {"id": SCHEMA_ID, "sha256": _sha(SCHEMA_TEXT.encode())},
         "normaliser": {"id": "normalise_v2+arms", "sha256": adapters.normaliser_pin()},
-        "evaluator": {
-            "id": "reader-v1",
-            "revision": "critical_fields.py",
-            "sha256": reader,
+        "evaluator": {"id": "reader-v1", "revision": "critical_fields.py", "sha256": reader},
+    }
+
+
+def runner_config(arm: Arm) -> dict[str, Any]:
+    """The pinned config the arm's OWN runner records and sends (raises when the runner refuses
+    the pin: an alias, an id not on its reviewed list, a missing gemini bound)."""
+    if arm.rid == "mistral_ocr_4":
+        return mistral_ocr.config(model=arm.model_id)
+    if arm.rid == "gemini_4_hydrogen":
+        return gemini_api.config(
+            model=arm.model_id,
+            thinking_config=GEMINI_THINKING,
+            media_resolution=GEMINI_MEDIA,
+            endpoint=arm.endpoint,
+        )
+    if arm.rid == "claude_cli_subscription":
+        return claude_cli_headless.config(model=arm.model_id)
+    if arm.rid == "ovisocr3":
+        return ovis_ocr3.config(revision=arm.revision)
+    # C0 / C3: the AKC external page-server protocol. The PC sends the PDF bytes and the case id;
+    # the pod's own pipeline parses it: no PC-side render, no prompt, no sampling or token bound.
+    # (A test compares this declaration with the request the adapter really builds.)
+    return {
+        "provider": arm.rid,
+        "protocol": "akc_external_runner_1.0",
+        "input_mode": "native_pdf",
+        "prompt": None,
+        "generation": None,
+    }
+
+
+def _int_if_whole(value: Any) -> Any:
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
+def arm_conditions(arm: Arm) -> dict[str, Any]:
+    """The conditions this arm really runs under, taken from its runner's own config: input
+    mode, prompt hash or ``none``, schema, decoding and token cap. Never one block for all."""
+    conf = runner_config(arm)
+    native = conf.get("input_mode") == "native_pdf"
+    gen = conf.get("generation") or {}
+    text = conf.get("prompt")
+    protocol = conf.get("protocol") or conf.get("transport") or FALLBACK_SCHEMA[arm.rid]
+    cond: dict[str, Any] = {
+        "input_mode": "native_pdf" if native else "page_image_png",
+        "prompt": (
+            {"id": "none", "sha256": _sha(b"none")}
+            if text is None
+            else {"id": f"{arm.rid}.prompt", "sha256": _sha(text.encode())}
+        ),
+        "schema": {"id": protocol, "sha256": _sha(protocol.encode())},
+        "decoding": {
+            "temperature": _int_if_whole(gen.get("temperature")),
+            "max_output_tokens": gen.get("maxOutputTokens", gen.get("max_tokens")),
+            "seed": None,
         },
     }
+    if not native:
+        settings = vlm.render_settings()
+        cond["render"] = {
+            "dpi": round(72 * settings["render_scale"]),
+            "format": "png",
+            "spec_sha256": _sha(json.dumps(settings, sort_keys=True).encode()),
+        }
+    return cond
+
+
+def pin_record(arm: Arm) -> dict[str, Any]:
+    """Everything one arm's receipt must pin, as that arm ran it."""
+    conf = runner_config(arm)
+    rec: dict[str, Any] = {
+        "model_id": arm.model_id,
+        "revision": arm.revision,
+        "image_digest": arm.image_digest,
+        **arm_conditions(arm),
+        **shared_pins(),
+        "price_snapshot": {"id": SNAPSHOT_ID, "sha256": cost_plan.load()[1]},
+        "runner_config": conf,
+        "runner_config_sha256": vlm.config_sha256(conf),
+    }
+    if conf.get("system_prompt"):
+        rec["system_prompt_sha256"] = _sha(conf["system_prompt"].encode())
+    return rec
 
 
 def pod_endpoint(arm: Arm, pod_id: str) -> str:
@@ -284,7 +370,7 @@ def build_plan(
     free = arm.kind == "subscription"
     axis = {"verdict": "review_required", "register_entry_id": arm.register_id}
     by_ref = {page_ref(arm.rid, p["doc_id"]): p for p in pages}
-    p = pins()
+    own = arm_conditions(arm)
     plan: dict[str, Any] = {
         "envelope_id": ENVELOPE_ID,
         "benchmark_id": BENCHMARK_ID,
@@ -299,13 +385,8 @@ def build_plan(
             "licences": {k: axis for k in ("code", "weights", "dataset", "hosted")},
         },
         "conditions": {
-            "input_mode": "page_image_png",
-            **p,
-            "decoding": {
-                "temperature": None if free else 0,
-                "max_output_tokens": 8192,
-                "seed": None,
-            },
+            **own,
+            **shared_pins(),
             "price_snapshot": {
                 "id": SNAPSHOT_ID,
                 "sha256": snap_sha,
@@ -341,9 +422,7 @@ def build_plan(
     if arm.kind == "self_hosted":
         plan["pod_price_key"] = A40_PRICE_KEY
     if arm.rid == "gemini_4_hydrogen":  # as hosted-arm-v1.yaml pinned it
-        plan.update(
-            thinking_config={"thinkingLevel": "LOW"}, media_resolution="MEDIA_RESOLUTION_HIGH"
-        )
+        plan.update(thinking_config=GEMINI_THINKING, media_resolution=GEMINI_MEDIA)
     return plan
 
 
@@ -445,13 +524,9 @@ def upper_bound_micro(cfg: Config, pods_registered: set[str]) -> tuple[int, dict
     return total, per
 
 
-def preflight(
-    cfg: Config, environ: dict[str, str] | os._Environ[str], now: datetime
-) -> tuple[list[str], dict[str, Any]]:
-    """Every blocker at once (never the first only), and the facts for the plan printout."""
+def envelope_problems(cfg: Config, now: datetime) -> list[str]:
+    """The envelope is read again before every chunk: editing it mid-run cannot raise the cap."""
     probs: list[str] = []
-    table = arms_table()
-    # 1. cap / envelope / ledger
     try:
         env = json.loads(cfg.envelope.read_text("utf-8"))
         if usd_to_micro(env["cap_usd"], what="envelope.cap_usd") != CAP_MICRO:
@@ -464,6 +539,17 @@ def preflight(
             probs.append("envelope expired")
     except (OSError, KeyError, ValueError, BudgetExceeded) as exc:
         probs.append(f"envelope unreadable or incomplete ({type(exc).__name__})")
+    return probs
+
+
+def preflight(
+    cfg: Config, environ: dict[str, str] | os._Environ[str], now: datetime
+) -> tuple[list[str], dict[str, Any]]:
+    """Every blocker at once (never the first only), and the facts for the plan printout."""
+    probs: list[str] = []
+    table = arms_table()
+    # 1. cap / envelope / ledger
+    probs += envelope_problems(cfg, now)
     committed = 0
     try:
         committed = Ledger(cfg.ledger, ENVELOPE_ID, micro_to_usd(CAP_MICRO)).committed_micro()
@@ -472,14 +558,36 @@ def preflight(
     # 2. pages
     pages, page_probs = load_pages(cfg)
     probs += page_probs
-    # plans: every arm's pins must validate before any page is read
+    # pins and plans: each arm's runner must accept its own pin, and the plan must validate,
+    # BEFORE the first paid call (a pin mismatch must not need 30 paid pages to be noticed)
     for rid in cfg.arms:
-        if pages:
-            ids = [page_ref(rid, pages[0]["doc_id"])]
-            probs += [
-                f"{rid}: {e}"
-                for e in runner.plan_errors(build_plan(table[rid], cfg, pages, ids, None))
-            ]
+        try:
+            arm_conditions(table[rid])
+            pin_record(table[rid])
+            if pages:
+                ids = [page_ref(rid, pages[0]["doc_id"])]
+                probs += [
+                    f"{rid}: {e}"
+                    for e in runner.plan_errors(build_plan(table[rid], cfg, pages, ids, None))
+                ]
+        except (RunnerUnavailable, ValueError, KeyError, runner.Refused) as exc:
+            probs.append(f"{rid}: pin refused by its runner ({type(exc).__name__}: {exc})")
+    # leftovers of an earlier attempt: outputs are write-once, reservations are never reused
+    for marker in (SIGNAL_MARKER, STOP_FILE):
+        if (cfg.run_dir / marker).exists():
+            probs.append(f"{marker} exists in the run dir: the founder removes it first")
+    for rid in cfg.arms:
+        if any((cfg.outputs / rid).glob("*.json")):
+            probs.append(
+                f"outputs/{rid} is not empty: raw outputs are write-once, use a new run dir"
+            )
+    try:
+        stale = [
+            r for r in Ledger(cfg.ledger, ENVELOPE_ID, 20).open_refs() if not r.startswith("pod:")
+        ]
+    except (BudgetExceeded, ValueError, OSError):
+        stale = []
+    probs += [f"open reservation for {r}: release it by hand before a new run" for r in stale]
     # 3. env names (never values)
     names = {n for a in cfg.arms for n in table[a].env}
     probs += [
@@ -511,6 +619,8 @@ def preflight(
             probs.append(f"pod {r['pod_id']} is {age:.2f} h old: too old to finish inside its cap")
         if r["hourly_usd"] != a40_hourly():
             probs.append(f"pod {r['pod_id']} hourly price differs from the snapshot")
+        if r["endpoint"] != pod_endpoint(table[rid], r["pod_id"]):
+            probs.append(f"pod {r['pod_id']} endpoint is not the recomputed RunPod proxy URL")
     inv = [r for r in rows if r["kind"] == "inventory"]
     if any(table[a].kind == "self_hosted" for a in cfg.arms):
         if not inv or now - _utc(inv[-1]["at"]) > INVENTORY_MAX_AGE:
@@ -567,15 +677,19 @@ def _code_sha() -> str:
     return _sha(Path(__file__).read_bytes())
 
 
-def stop_reason(arm: Arm, tot: dict[str, Any]) -> str | None:
+def stop_reason(arm: Arm, tot: dict[str, Any], *, pin_only: bool = False) -> str | None:
+    """Why this arm must stop, or None. A pin that cannot be recorded stops it at once (after
+    the probe chunk); the 25 percent and 3x tests need the plan's first 30 page-runs."""
     n = tot["pages"]
     if n == 0:
+        return None
+    if "served_model_differs" in tot["semantic"] or "served_model_differs" in tot["operational"]:
+        return "a pin cannot be recorded: the served model id differs from the pinned one"
+    if pin_only:
         return None
     ops = sum(tot["operational"].values())
     if ops / n > MAX_OPERATIONAL_RATE:
         return f"operational failures {ops}/{n} exceed {MAX_OPERATIONAL_RATE:.0%}"
-    if "served_model_differs" in tot["semantic"] or "served_model_differs" in tot["operational"]:
-        return "a pin cannot be recorded: the served model id differs from the pinned one"
     if arm.plan_usd > 0 and tot["usd"] / n > COST_MULTIPLE * arm.plan_usd:
         return (
             f"measured USD {tot['usd'] / n:.6f}/page exceeds {COST_MULTIPLE:g}x plan {arm.plan_usd}"
@@ -583,23 +697,122 @@ def stop_reason(arm: Arm, tot: dict[str, Any]) -> str | None:
     return None
 
 
+class PodNon200(RuntimeError):
+    """A pod answered non-200 twice for one page: the arm stops with this reason."""
+
+
+class _RetryOnce:
+    """Pod arms only: one non-200 is retried once (inside the page's own reservation); a second
+    one stops the arm. Everything else, including a slow page, is left to the runner."""
+
+    def __init__(self, inner: Any, counter: dict[str, int]) -> None:
+        self.inner, self.counter = inner, counter
+
+    def run(self, page_id: str) -> runner.PageResult:
+        try:
+            return self.inner.run(page_id)  # type: ignore[no-any-return]
+        except RunnerUnavailable as exc:
+            if str(exc) != NON200:
+                raise
+        self.counter["retries"] += 1
+        try:
+            return self.inner.run(page_id)  # type: ignore[no-any-return]
+        except RunnerUnavailable as exc:
+            if str(exc) != NON200:
+                raise
+            raise PodNon200("a pod answered non-200 twice for one page") from exc
+
+
+def _stop_requested(cfg: Config) -> bool:
+    return STOP.is_set() or (cfg.run_dir / STOP_FILE).exists()
+
+
+def chunks_of(ids: list[str]) -> list[list[str]]:
+    """Probe chunk (pins), then up to the plan's first 30, then pod-lifetime-sized chunks."""
+    cuts = [c for c in sorted({PIN_PROBE, FIRST_N}) if 0 < c < len(ids)]
+    c = FIRST_N
+    while (c := c + CHUNK) < len(ids):
+        cuts.append(c)
+    bounds = [0, *cuts, len(ids)]
+    return [ids[i:j] for i, j in pairwise(bounds) if j > i]
+
+
+def ledger_view(cfg: Config, arm_id: str) -> dict[str, Any]:
+    """What the journal says this arm did and paid: the authority for the arm's record, also
+    when the arm stopped in the middle of a chunk."""
+    events = Ledger(cfg.ledger, ENVELOPE_ID, micro_to_usd(CAP_MICRO)).events
+    mine = [
+        e for e in events if e["envelope_id"] == ENVELOPE_ID and e["ref"].startswith(f"{arm_id}.")
+    ]
+    closed = [e for e in mine if e["event"] in ("settle", "overrun", "release")]
+    done = {e["res_id"] for e in closed}
+    open_micro = sum(
+        e["usd_micro"] for e in mine if e["event"] == "reserve" and e["seq"] not in done
+    )
+    buckets: dict[str, dict[str, int]] = {"operational": {}, "semantic": {}}
+    for e in closed:
+        kind, _, rest = str(e.get("note", "")).partition(":")
+        if e["event"] == "settle" and kind in buckets:
+            reason = rest.split(";")[0] or "unspecified"
+            buckets[kind][reason] = buckets[kind].get(reason, 0) + 1
+    return {
+        "pages_done": sum(1 for e in closed if e["event"] in ("settle", "overrun")),
+        "usd_ledger": micro_to_usd(sum(e["usd_micro"] for e in closed)),
+        "open_reserved_usd": micro_to_usd(open_micro),
+        **buckets,
+    }
+
+
 def run_arm(
     arm: Arm, cfg: Config, pages: list[dict[str, Any]], pod: dict[str, Any] | None
 ) -> dict[str, Any]:
     ids = [page_ref(arm.rid, p["doc_id"]) for p in pages]
-    chunks = [ids[:FIRST_N]] + [ids[i : i + CHUNK] for i in range(FIRST_N, len(ids), CHUNK)]
     tot: dict[str, Any] = {"pages": 0, "usd": 0.0, "operational": {}, "semantic": {}}
+    counter = {"retries": 0}
+    providers = None
+    if arm.kind == "self_hosted":
+        providers = {arm.rid: lambda plan: _RetryOnce(adapters.FACTORIES[arm.rid](plan), counter)}
     status, why = "COMPLETED", None
     started = _now()
-    for chunk in chunks:
+    for chunk in chunks_of(ids):
+        if _stop_requested(cfg):
+            status, why = "STOPPED_SIGNAL", "stop requested (signal or STOP file)"
+            break
         if pod is not None and _now() > _utc(pod["created_at"]) + timedelta(hours=POD_LIFETIME_H):
             status, why = "STOPPED_POD_LIFETIME", "pod reached its lifetime cap; delete it"
             break
+        env_probs = envelope_problems(cfg, _now())
+        if env_probs:
+            status, why = "STOPPED_ENVELOPE", "; ".join(env_probs)
+            break
         plan = build_plan(arm, cfg, pages, chunk, pod)
         try:
-            res = runner.execute(plan, cfg.envelope, cfg.ledger)
+            res = runner.execute(
+                plan,
+                cfg.envelope,
+                cfg.ledger,
+                providers=providers,
+                stop=lambda: _stop_requested(cfg),
+            )
+        except runner.Stopped:
+            status, why = "STOPPED_SIGNAL", "stop requested (signal or STOP file)"
+            break
+        except PodNon200:
+            status = "STOPPED_POD_NON200"
+            why = (
+                "a pod answered non-200 twice for one page (token mismatch, proxy error or pod "
+                "down); check its logs, then delete it"
+            )
+            break
+        except SettlementExceeded as exc:
+            status = "STOPPED_PAGE_OVER_RESERVATION"
+            why = (
+                "a page cost more than its per-page reservation (a slow page); the true spend "
+                f"is booked, pod hours are on the pod reservation ({exc})"
+            )[:300]
+            break
         except BudgetExceeded as exc:
-            status, why = "STOPPED_BUDGET", type(exc).__name__
+            status, why = "STOPPED_BUDGET", f"{type(exc).__name__}: the USD 20 cap refused a call"
             break
         except Exception as exc:  # an arm that cannot continue is reported, never retried
             status, why = f"STOPPED_{type(exc).__name__.upper()}", str(exc)[:200]
@@ -609,7 +822,7 @@ def run_arm(
         for k in ("operational", "semantic"):
             for reason, n in res[k].items():
                 tot[k][reason] = tot[k].get(reason, 0) + n
-        reason = stop_reason(arm, tot)
+        reason = stop_reason(arm, tot, pin_only=tot["pages"] < min(FIRST_N, len(ids)))
         if reason:
             status, why = "STOPPED_TEST", reason
             break
@@ -619,16 +832,10 @@ def run_arm(
     arm_dir = cfg.outputs / arm.rid
     rec = {
         "canary": CANARY_ID, "arm": arm.rid, "status": status, "why": why,
-        "pages_done": tot["pages"], "page_runs_planned": len(ids), "usd_ledger": tot["usd"],
-        "operational": tot["operational"], "semantic": tot["semantic"],
+        "page_runs_planned": len(ids), **ledger_view(cfg, arm.rid), "retries": counter["retries"],
         "plan_usd_per_page": arm.plan_usd, "measured": _measured(arm_dir),
         "raw_outputs_manifest_sha256": _manifest(arm_dir),
-        "pins": {
-            "model_id": arm.model_id,
-            "revision": arm.revision,
-            "image_digest": arm.image_digest,
-            **pins(),
-        },
+        "pins": pin_record(arm),
         "pod": None if pod is None else {k: pod[k] for k in ("pod_id", "created_at", "hourly_usd")},
         "manifest_digest": MANIFEST_DIGEST, "canary_py_sha256": _code_sha(),
         "started_at": _iso(started), "ended_at": _iso(_now()),
@@ -637,6 +844,29 @@ def run_arm(
         json.dumps(rec, indent=1, sort_keys=True) + "\n", "utf-8"
     )
     return rec
+
+
+_MARKER_DIR: list[Path] = []  # the run dir the signal handler writes its marker into
+
+
+def _on_signal(signum: int, frame: Any) -> None:
+    """Ctrl+C / SIGTERM / SIGBREAK: finish the calls in flight, start no new page, write the
+    marker. A second signal ends the process at once; every open paid reservation then stays
+    booked at its upper bound (the journal is fsynced before each call)."""
+    if STOP.is_set():
+        os._exit(130)
+    STOP.set()
+    for run_dir in _MARKER_DIR:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / SIGNAL_MARKER).write_text(
+            f"{signal.Signals(signum).name} at {_iso(_now())}; no arm starts a new page; "
+            "remove this file to launch again\n",
+            "utf-8",
+        )
+
+
+def _signals() -> list[int]:
+    return [s for s in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGBREAK", None)) if s]
 
 
 def execute(cfg: Config, environ: dict[str, str] | os._Environ[str]) -> int:
@@ -653,14 +883,27 @@ def execute(cfg: Config, environ: dict[str, str] | os._Environ[str]) -> int:
     os.environ["AKC_BENCHMARK_ENDPOINT_ALLOWLIST"] = ",".join(sorted(hosts))  # exactly these hosts
     os.environ[runner.ENV_NAME] = ENVELOPE_ID
     cfg.run_dir.mkdir(parents=True, exist_ok=True)
-    with ThreadPoolExecutor(max_workers=len(cfg.arms)) as pool:
-        futures = {a: pool.submit(run_arm, table[a], cfg, pages, pods.get(a)) for a in cfg.arms}
-        recs = {a: f.result() for a, f in futures.items()}
+    STOP.clear()
+    _MARKER_DIR[:] = [cfg.run_dir]
+    saved: dict[int, Any] = {}
+    if threading.current_thread() is threading.main_thread():
+        for sig in _signals():
+            saved[sig] = signal.signal(sig, _on_signal)
+    try:
+        with ThreadPoolExecutor(max_workers=len(cfg.arms)) as pool:
+            futures = {a: pool.submit(run_arm, table[a], cfg, pages, pods.get(a)) for a in cfg.arms}
+            while not all(f.done() for f in futures.values()):
+                wait(list(futures.values()), timeout=1)  # wakes the main thread for signals
+            recs = {a: f.result() for a, f in futures.items()}
+    finally:
+        for sig, old in saved.items():
+            signal.signal(sig, old)
+        _MARKER_DIR.clear()
     hits = credscan.scan_tree([cfg.run_dir])
     summary = {
         "canary": CANARY_ID,
         "arms": {
-            a: {k: r[k] for k in ("status", "why", "pages_done", "usd_ledger")}
+            a: {k: r[k] for k in ("status", "why", "pages_done", "usd_ledger", "open_reserved_usd")}
             for a, r in recs.items()
         },
         "committed_usd": Ledger(cfg.ledger, ENVELOPE_ID, micro_to_usd(CAP_MICRO)).committed(),
