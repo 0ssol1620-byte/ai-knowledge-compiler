@@ -1,0 +1,34 @@
+{
+  "snapshot_id": "ARENA-PRICE-SNAPSHOT-20261130",
+  "captured_at": "2026-11-30T00:00:00Z",
+  "capture_method": "WebFetch of each public page on 2026-11-30; the tool returns a model-summarised reading of the page text, NOT the raw bytes, so no raw-page sha256 exists for these rows. Before any paid run the runner's operator must capture raw bytes of each source_url, store them beside the ledger and record their sha256 in the arm receipt's price_snapshot. Until then every row here is a planning price, not a billing fact.",
+  "currency": "USD",
+  "rows": [
+    {"key": "mistral-ocr-4-1", "provider": "Mistral", "unit": "per 1,000 pages", "usd": 4.0, "annotated_usd": 5.0, "batch_discount": "none stated", "source_url": "https://docs.mistral.ai/models/ocr-4-1", "quote": "Input (/1000 Pages) $4; Input (/1000 Annotated Pages) $5", "verified_2026_11_30": true, "also_in_register": "hosted_mistral_ocr (register snapshot 2026-11-17, USD 4 per 1,000 pages)"},
+    {"key": "gemini-4-hydrogen", "provider": "Google", "unit": "per 1M tokens", "input_usd": 1.5, "output_usd": 7.5, "batch_input_usd": 0.75, "batch_output_usd": 3.75, "source_url": "https://aistudio.google.com/docs/pricing", "note": "ai.google.dev/gemini-api/docs/pricing answers 301 to this URL; page text 118,365 chars, first 100,000 read", "verified_2026_11_30": true},
+    {"key": "gemini-3.8-flash", "provider": "Google", "unit": "per 1M tokens", "input_usd": 0.75, "output_usd": 3.75, "valid_through": "2026-12-31", "after_input_usd": 1.5, "after_output_usd": 7.5, "batch_input_usd": 0.375, "batch_output_usd": 1.875, "source_url": "https://aistudio.google.com/docs/pricing", "note": "founder §5D: not run; listed for completeness", "verified_2026_11_30": true},
+    {"key": "claude-sonnet-5-5", "provider": "Anthropic", "unit": "per 1M tokens", "input_usd": 2.0, "output_usd": 10.0, "batch_input_usd": 1.0, "batch_output_usd": 5.0, "source_url": "https://platform.claude.com/docs/en/about-claude/pricing", "api_model_id": "claude-sonnet-5-5", "api_model_id_verified": false, "note": "pricing page names 'Claude Sonnet 5.5'; the API id is the one the session reports, not read from the page. Claude 4.7+ tokenizer yields ~30% more tokens for the same text. Image token cost not read: planning assumption below.", "verified_2026_11_30": true},
+    {"key": "claude-haiku-5-5", "provider": "Anthropic", "unit": "per 1M tokens (prompts <= 100k)", "input_usd": 0.10, "output_usd": 0.50, "batch_input_usd": 0.05, "batch_output_usd": 0.25, "source_url": "https://platform.claude.com/docs/en/about-claude/pricing", "api_model_id": null, "api_model_id_verified": false, "verified_2026_11_30": true},
+    {"key": "claude-opus-5-5", "provider": "Anthropic", "unit": "per 1M tokens", "input_usd": 4.0, "output_usd": 20.0, "batch_input_usd": 2.0, "batch_output_usd": 10.0, "source_url": "https://platform.claude.com/docs/en/about-claude/pricing", "api_model_id": null, "api_model_id_verified": false, "verified_2026_11_30": true},
+    {"key": "gpt-6.2-sol", "provider": "OpenAI", "unit": "per 1M tokens (<=272K input)", "input_usd": 2.0, "output_usd": 10.0, "batch_input_usd": 1.0, "batch_output_usd": 5.0, "source_url": "https://developers.openai.com/api/docs/pricing", "note": "page does not label modalities: image-input support NOT established from the page; capability must come from a pinned smoke, never from the name", "verified_2026_11_30": true},
+    {"key": "gpt-6-luna", "provider": "OpenAI", "unit": "per 1M tokens (<=272K input)", "input_usd": 0.10, "output_usd": 0.50, "batch_input_usd": 0.05, "batch_output_usd": 0.25, "source_url": "https://developers.openai.com/api/docs/pricing", "note": "same modality caveat", "verified_2026_11_30": true},
+    {"key": "runpod-pod-rtx4090-secure", "provider": "RunPod", "unit": "per hour", "usd": 0.89, "source_url": "https://www.runpod.io/pricing", "verified_2026_11_30": true},
+    {"key": "runpod-pod-a40-secure", "provider": "RunPod", "unit": "per hour", "usd": 0.59, "source_url": "https://www.runpod.io/pricing", "note": "the ledger records USD 0.59/h for the A40 pods of 2026-11-17", "verified_2026_11_30": true},
+    {"key": "runpod-serverless-48gb-a40-a6000", "provider": "RunPod", "unit": "per hour (serverless table, flex per-second toggle not read)", "usd": 1.22, "source_url": "https://www.runpod.io/pricing", "verified_2026_11_30": true}
+  ],
+  "measured_rows": [
+    {"key": "s4_billed_three_readers", "usd": 4.7668, "page_runs": 450, "readers": ["mineru (C0)", "mineru_vlm (C3)", "ovisocr3 (C7)"], "usd_per_page_run_all_three_readers": 0.010593, "source": "LEDGER row 'S4 (d10-screen-v1) holdout scored': billed total 4.7668 over six pods; derived 2.8452; billed/derived 1.675", "basis": "billed"},
+    {"key": "arena_2026_09_campaign", "usd": 591.0237, "attempted_pages": 61839, "successful_pages": 54445, "usd_per_successful_page": 0.010855, "pod_count": 283, "idle_overhead_ratio": 0.6623, "operational_efficiency": 0.2876, "source": "research/model_arena_20260903/cost/campaign-cost.json (campaign TAVONEL-MODEL-ARENA-PUBLIC-20260903-V1; untracked local file in the main tree)", "basis": "billed; one model per pod, 66% idle: the pessimistic GPU rate"},
+    {"key": "hosted_mistral_ocr_full_stage", "usd": 0.388, "pages": 97, "usd_per_page": 0.004, "source": "LEDGER row 'Hosted arm: full stage done'", "basis": "billed (list price x pages; console draw lower)"},
+    {"key": "hosted_gemini_full_stage", "usd": 0.477437, "pages": 97, "usd_per_page": 0.004922, "source": "LEDGER row 'Hosted arm: full stage done'; 21 of 99 page-runs declined (finish_reason RECITATION), so the per-answered-page price is higher", "basis": "billed (batch)"}
+  ],
+  "planning_assumptions": {
+    "token_arm_input_tokens_per_page_run": 2000,
+    "token_arm_output_tokens_per_page_run": 2000,
+    "basis": "Gemini measured prompt tokens 1,121-1,150 and output max 1,279 (+ thought max 1,807) per page; x1.3 for the 4.7+ Claude tokenizer, rounded up to 2,000/2,000 as an UPPER planning bound. UNVERIFIED for Claude/OpenAI image input; the pilot phase measures it before the final phase is released.",
+    "gpu_price_drift_factor": 1.203,
+    "gpu_price_drift_basis": "0.89 / 0.74: RTX 4090 secure $0.89/h today vs the $0.74/h the 2026-08 campaign was billed at; S4's pod GPU is not verified here, so the factor is an upper sensitivity, not a correction",
+    "contingency": 0.30,
+    "contingency_basis": "30% reserve, as the blueprint's cost model (V5.6 section 7)"
+  }
+}
