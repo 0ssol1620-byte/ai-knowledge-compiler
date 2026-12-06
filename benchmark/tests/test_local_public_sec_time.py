@@ -91,3 +91,30 @@ def test_bulk_index_reads_recent_and_older_files():
         "0000000001-25-000001": "2025-08-29T20:05:22.000Z",
         "0000000001-20-000003": "2020-01-02T21:00:00.000Z",
     }
+
+
+def test_bulk_index_wanted_keeps_only_asked_accessions():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(
+            "CIK0000000001.json",
+            json.dumps(
+                {
+                    "filings": {
+                        "recent": {
+                            "accessionNumber": ["0000000001-25-000001", "0000000001-25-000002"],
+                            "acceptanceDateTime": [
+                                "2025-08-29T20:05:22.000Z",
+                                "2025-09-01T10:00:00.000Z",
+                            ],
+                        }
+                    }
+                }
+            ),
+        )
+    with zipfile.ZipFile(buf) as z:
+        assert bulk_index(z, wanted={"0000000001-25-000002"}) == {
+            "0000000001-25-000002": "2025-09-01T10:00:00.000Z"
+        }
+        assert bulk_index(z, wanted=set()) == {}
+        assert len(bulk_index(z)) == 2  # no filter: unchanged
