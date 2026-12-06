@@ -286,7 +286,9 @@ class Ledger:
             raise SettlementExceeded(f"settle {ref}: no open reservation for it")
         return mine[-1]
 
-    def settle(self, ref: str, usd_actual: object) -> None:
+    def settle(self, ref: str, usd_actual: object, *, note: str | None = None) -> None:
+        """Close the open reservation with the measured actual. ``note`` (when given) is recorded
+        on the journal line: why a call booked what it booked (failure class, unsent proof)."""
         # a bad actual leaves the reservation OPEN (still counted): spend is unknown, fail closed
         micro = usd_to_micro(usd_actual, round_up=True, what="settlement")
         with self._exclusive():
@@ -299,7 +301,8 @@ class Ledger:
                     f"settle {ref}: actual {micro_to_usd(micro)} is above the reserved "
                     f"{micro_to_usd(entry['usd_micro'])}"
                 )
-            self._append("settle", ref, micro, res_id=entry["seq"])
+            extra = {} if note is None else {"note": note[:200]}
+            self._append("settle", ref, micro, res_id=entry["seq"], **extra)
 
     def release(self, ref: str, *, reason: str, actual: object = None) -> None:
         """Close an open reservation without a provider result. A PAID reservation is booked at
