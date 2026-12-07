@@ -46,11 +46,16 @@ class Refused(RuntimeError):
     pass
 
 
+class Stopped(RuntimeError):
+    """The caller's ``stop`` callable asked the run to end between pages (signal or STOP file)."""
+
+
 @dataclass(frozen=True)
 class PageResult:
     usd_actual: float
     failure: str | None = None  # None | "operational" | "semantic"
     reason: str | None = None
+    note: str | None = None  # journal note: why this amount (e.g. "provably unsent: ...")
 
 
 class Provider(Protocol):
@@ -139,6 +144,7 @@ def execute(
     providers: Mapping[str, Callable[[dict[str, Any]], Provider]] | None = None,
     now: datetime | None = None,
     init_anchor: bool = False,
+    stop: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     environ = os.environ if environ is None else environ
     if providers is None:
@@ -167,6 +173,8 @@ def execute(
     free_arm = cand["registry_id"] in SUBSCRIPTION_ARMS
     buckets: dict[str, dict[str, int]] = {"operational": {}, "semantic": {}}
     for page in plan["page_ids"]:
+        if stop is not None and stop():  # between pages: nothing reserved, nothing in flight
+            raise Stopped("stop requested")
         ledger.reserve(page, plan["per_page_usd_upper"], allow_zero=free_arm)
         try:
             res = provider.run(page)
@@ -174,7 +182,9 @@ def execute(
             if free_arm:  # a 0 USD reservation has nothing at risk: close it so a re-run can open
                 ledger.release(page, reason="aborted before a result; reserved 0 USD")
             raise  # a paid reservation stays open (still counted) until someone releases it
-        ledger.settle(page, res.usd_actual)
+        parts = [f"{res.failure}:{res.reason}" if res.failure else None, res.note]
+        note = "; ".join(x for x in parts if x) or None
+        ledger.settle(page, res.usd_actual, note=note)
         pages += 1
         usd_micro += usd_to_micro(res.usd_actual, round_up=True)  # as the ledger booked it
         if res.failure in buckets:
