@@ -100,6 +100,11 @@ def test_projection_shrinks_with_sqrt_of_pages_and_underpowered_is_declared() ->
         h2_power.project(0.03, h2_pages=0)
 
 
+def test_resolvable_margin_carries_the_power_term() -> None:
+    # alpha 0.025 one-sided + power 0.80 (1.959964 + 0.841621), not alpha alone
+    assert h2_power.resolvable(0.01) == pytest.approx(0.02801585)
+
+
 def test_bootstrap_is_deterministic_and_pairs_must_match() -> None:
     a, b = _pages([1, 1, 0, 1, 0, 1] * 10), _pages([1, 0, 0, 1, 1, 1] * 10)
     one = h2_power.yield_diff_se(a, b, boot=200)
@@ -322,6 +327,14 @@ def test_a_file_that_is_not_the_sealed_one_is_refused_after_the_open_is_logged(
     with pytest.raises(CustodyError, match="GOLD_SHA_MISMATCH"):
         custodian.open_gold(log, grant, gold, now=NOW)
     assert log.of("open")  # write-ahead: the attempt stays on record and H2 cannot be opened again
+
+
+def test_the_open_line_is_written_before_the_file_is_read(tmp_path: Path) -> None:
+    log, _ = _sealed(tmp_path)
+    grant = custodian.request_open(log, _pre(), requester="lead", now=NOW)
+    with pytest.raises(FileNotFoundError):
+        custodian.open_gold(log, grant, tmp_path / "missing.jsonl", now=NOW)
+    assert log.of("open")  # the read failed, the attempt is still on record
 
 
 def test_a_broken_or_edited_log_refuses_to_load(tmp_path: Path) -> None:
