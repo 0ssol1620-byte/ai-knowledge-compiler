@@ -79,6 +79,7 @@ from akc_router import (
     detect_script_distribution,
     preflight_difficulty,
     select_first_route,
+    shadow_evidence_payload,
 )
 from akc_security import (
     PdfSecretBinding,
@@ -2075,7 +2076,10 @@ class AnalysisWorker:
                     router_metrics,
                 )
                 route_policy_versions.add(route_decision.policy_version)
-                technical_class = classify_page(router_metrics)
+                unmeasured_visual_metrics = frozenset(metrics.get("unknown_visual_metrics") or ())
+                technical_class = classify_page(
+                    router_metrics, unknown_metrics=unmeasured_visual_metrics
+                )
                 difficulty_score = preflight_difficulty(router_metrics)
                 quality_blocks = [
                     quality_block_from_canonical(block) for block in canonical_page_blocks
@@ -2114,6 +2118,17 @@ class AnalysisWorker:
                     attempt_number=native_attempt_number,
                     max_attempts=native_max_attempts,
                     context=page_context,
+                )
+                # Zero-authority shadow of the scalar gates (ADR-012); None, and so no
+                # key in the evidence below, unless TAVONEL_ROUTER_CORE_SHADOW=1.
+                router_core_shadow = shadow_evidence_payload(
+                    context=page_context,
+                    page=router_metrics,
+                    unknown_metrics=unmeasured_visual_metrics,
+                    signal=native_signal,
+                    current_route=Route.NATIVE,
+                    attempt_number=native_attempt_number,
+                    max_attempts=native_max_attempts,
                 )
                 effective_route = route_decision.route
                 if route_decision.route == Route.NATIVE and escalation.route is not None:
@@ -2193,6 +2208,7 @@ class AnalysisWorker:
                             by_alias=True,
                         ),
                         "technical_class": technical_class.value,
+                        "unmeasured_visual_metrics": sorted(unmeasured_visual_metrics),
                         "difficulty_score": difficulty_score,
                         "router_metrics": router_metrics.model_dump(
                             mode="json",
@@ -2205,6 +2221,11 @@ class AnalysisWorker:
                         **(
                             {"native_structure": native_structure}
                             if native_structure is not None
+                            else {}
+                        ),
+                        **(
+                            {"router_core_shadow": router_core_shadow}
+                            if router_core_shadow is not None
                             else {}
                         ),
                     },
