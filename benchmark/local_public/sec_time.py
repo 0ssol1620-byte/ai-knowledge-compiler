@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import zipfile
+from collections.abc import Container
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -41,8 +42,11 @@ def accepted_at(w1_fsds: str, w2_bulk: str | None) -> datetime | None:
     return None
 
 
-def bulk_index(zip_file: zipfile.ZipFile) -> dict[str, str]:
-    """adsh -> raw `acceptanceDateTime` over every submissions JSON in the bulk zip."""
+def bulk_index(zip_file: zipfile.ZipFile, wanted: Container[str] | None = None) -> dict[str, str]:
+    """adsh -> raw `acceptanceDateTime` over every submissions JSON in the bulk zip.
+
+    `wanted` keeps only those accession numbers: the whole bulk holds every filing of every filer
+    (a MemoryError on a loaded 32 GB PC, WO-RTR-9), a screen build reads only its own collection."""
     out: dict[str, str] = {}
     for name in zip_file.namelist():
         if not name.endswith(".json"):
@@ -53,5 +57,7 @@ def bulk_index(zip_file: zipfile.ZipFile) -> dict[str, str]:
         stamps = block.get("acceptanceDateTime") or []
         for adsh, stamp in zip(accessions, stamps, strict=False):
             if isinstance(adsh, str) and isinstance(stamp, str) and stamp:
+                if wanted is not None and adsh not in wanted:
+                    continue
                 out[adsh] = stamp
     return out
