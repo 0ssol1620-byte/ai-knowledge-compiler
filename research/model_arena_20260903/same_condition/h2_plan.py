@@ -35,6 +35,13 @@ TEARDOWN_H = 0.10  # expected delay between the last page and delete-pod when a 
 CAP_MAX_H = 4.0  # plan: "run 4 h per S4 rule"; 6 h absolute is never planned
 MAX_PODS_PER_ARM = 6
 CONTINGENCY = 0.30  # as the SC-1 plan (cost_plan.contingency); a proposal
+# Proposed ledger caps; expected x (1 + CONTINGENCY) must fit under them. The lead decides.
+CAP_USD = {False: 20.0, True: 30.0}
+# Arm H3 is priced at the HIGHER of the token estimate and the SC-1 plan price (0.024), and is
+# limited to this many page-runs so that, at the plan price, expected + 30 percent fits USD 30.
+# All 450 at 0.024 would breach it (31.87): that needs the lead's explicit cost decision, and the
+# H3 subset (which 360 page-runs) must be named in the preregistration before it is frozen.
+H3_MAX_PAGE_RUNS = 360
 POD_ARMS = ("mineru", "mineru_vlm", "ovisocr3")
 HOSTED_ARMS = ("mistral_ocr_4", "gemini_4_hydrogen")
 SHARD_SALT = "arena-h2-v1"
@@ -149,27 +156,46 @@ def cost_table(measured: dict[str, Any], *, with_h3: bool) -> dict[str, Any]:
         {"arm": "a0_incumbent_cpu", "usd": 0.0, "basis": "local CPU; production COGS not measured"},
     ]
     h3 = measured["h3_anthropic_api"]
+    h3_price = max(h3["usd_per_page_run_high"], h3["plan_usd_per_page_run"])
+    n3 = min(n, H3_MAX_PAGE_RUNS)
     if with_h3:
         lines.append(
             {
                 "arm": "h3_claude_sonnet_5_5_api",
-                "usd": round(h3["usd_per_page_run_high"] * n, 6),
-                "usd_low": round(h3["usd_per_page_run_low"] * n, 6),
-                "basis": "UNVERIFIED estimate: subscription tokens x list price; plan assumed "
-                f"{h3['plan_usd_per_page_run']}/page-run; BLOCKED until a key and row exist",
+                "usd": round(h3_price * n3, 6),
+                "page_runs": n3,
+                "usd_per_page_run": h3_price,
+                "usd_low_estimate": round(h3["usd_per_page_run_low"] * n3, 6),
+                "basis": f"{n3} of {n} page-runs at the higher of the token estimate "
+                f"({h3['usd_per_page_run_high']}) and the plan price "
+                f"({h3['plan_usd_per_page_run']}); UNVERIFIED; BLOCKED until a key and row exist",
             }
         )
     expected = round(sum(x["usd"] for x in lines), 6)
     reserve = round(sum(pods[a]["reserve_usd"] for a in POD_ARMS), 6)
-    return {
+    plus = round(expected * (1 + CONTINGENCY), 2)
+    out: dict[str, Any] = {
         "with_h3": with_h3,
         "page_runs": n,
         "lines": lines,
         "expected_usd": expected,
-        "expected_plus_contingency_usd": round(expected * (1 + CONTINGENCY), 2),
+        "expected_plus_contingency_usd": plus,
+        "proposed_cap_usd": CAP_USD[with_h3],
+        "fits_cap_with_contingency": plus <= CAP_USD[with_h3],
         "pod_reservations_usd": reserve,
         "pods": pods,
     }
+    if with_h3:
+        full = round(expected - lines[-1]["usd"] + h3_price * n, 6)
+        full_plus = round(full * (1 + CONTINGENCY), 2)
+        out["h3_all_page_runs_at_plan_price"] = {
+            "page_runs": n,
+            "expected_usd": full,
+            "expected_plus_contingency_usd": full_plus,
+            "breaches_cap": full_plus > CAP_USD[True],
+            "needs": "the lead's explicit cost decision (raise the cap, or keep the subset)",
+        }
+    return out
 
 
 def teardown_due(run_dir: Path, shards: dict[str, dict[str, Any]], now: datetime) -> dict[str, str]:

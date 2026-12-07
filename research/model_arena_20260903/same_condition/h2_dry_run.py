@@ -106,16 +106,17 @@ def run_measured(
                 "created_at": t0.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "lifetime_cap_h": pod["lifetime_cap_h"],
             }
-    prices = {
-        line["arm"]: line["usd"] / table["page_runs"]
+    lines = {
+        line["arm"]: line
         for line in table["lines"]
         if line["arm"] in h2_plan.HOSTED_ARMS or line["arm"].startswith("h3_")
     }
+    prices = {a: ln["usd"] / ln.get("page_runs", table["page_runs"]) for a, ln in lines.items()}
     tr = FakeTransport(prices)
     for arm in prices:
-        done = 0
-        while done < table["page_runs"]:
-            n = min(CHUNK, table["page_runs"] - done)
+        total, done = lines[arm].get("page_runs", table["page_runs"]), 0
+        while done < total:
+            n = min(CHUNK, total - done)
             ref = f"{arm}.chunk{done // CHUNK:03d}"
             ledger.reserve(ref, _bound(prices[arm] * n * 3))
             ledger.settle(ref, tr.read(arm, n))
@@ -144,6 +145,8 @@ def run_measured(
         "teardown_after_last_collection": len(ready[list(shards)[-1]]),
         "pods": len(shards),
         "cap_usd": cap,
+        "plan_plus_contingency_usd": table["expected_plus_contingency_usd"],
+        "fits_cap_with_contingency": table["fits_cap_with_contingency"],
     }
 
 
@@ -151,6 +154,8 @@ def custody_dry_run(tmp: Path) -> dict[str, Any]:
     now = datetime(2026, 12, 8, 12, 0, 0, tzinfo=UTC)
     fake = tmp / "fake_gold.synthetic.jsonl"
     fake.write_bytes(b'{"doc_id":"fake-0001.pdf","fields":[]}\n')
+    scorer = tmp / "scorer.synthetic.py"
+    scorer.write_bytes(b"# synthetic scorer\n")
     log = custodian.AccessLog(tmp / "h2_access.jsonl")
     sha = "sha256:" + hashlib.sha256(fake.read_bytes()).hexdigest()
     custodian.seal(
@@ -167,6 +172,7 @@ def custody_dry_run(tmp: Path) -> dict[str, Any]:
         "policies_sha256": "sha256:" + "3" * 64,
         "runner_code_sha256": "sha256:" + "4" * 64,
         "a0_raw_manifest_sha256": "sha256:" + "5" * 64,
+        "scorer_code_sha256": custodian.scorer_digest([scorer]),
         "h2_manifest_sha256": custodian.H2_MANIFEST_SHA256,
         "arm_raw_manifests": {
             "mistral_ocr_4": {"sha256": "sha256:" + "6" * 64, "created_at": "2026-12-08T09:30:00Z"},
@@ -174,7 +180,7 @@ def custody_dry_run(tmp: Path) -> dict[str, Any]:
         },
     }
     grant = custodian.request_open(log, pre, requester="lead", now=now)
-    data = custodian.open_gold(log, grant, fake, now=now, dry_run=True)
+    data = custodian.open_gold(log, grant, fake, scorer_paths=[scorer], now=now, dry_run=True)
     second = None
     try:
         custodian.request_open(log, pre, requester="lead", now=now)
@@ -201,8 +207,12 @@ def main(argv: list[str] | None = None) -> int:
         (tmp / "c").mkdir()
         out = {
             "plan_table_reproduction": reproduce_plan_table(tmp / "a"),
-            "measured_without_h3": run_measured(measured, tmp / "b", with_h3=False, cap=20.0),
-            "measured_with_h3": run_measured(measured, tmp / "c", with_h3=True, cap=30.0),
+            "measured_without_h3": run_measured(
+                measured, tmp / "b", with_h3=False, cap=h2_plan.CAP_USD[False]
+            ),
+            "measured_with_h3": run_measured(
+                measured, tmp / "c", with_h3=True, cap=h2_plan.CAP_USD[True]
+            ),
             "custody": custody_dry_run(tmp),
         }
     text = json.dumps(out, indent=2, sort_keys=True) + "\n"

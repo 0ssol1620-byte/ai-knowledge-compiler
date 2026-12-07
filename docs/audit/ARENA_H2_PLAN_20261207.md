@@ -37,13 +37,17 @@ C3 on two pods would need a 4.56 h cap, above the 4 h limit, so three pods. Shar
 | C0, C3 (3 pods), C7 | expected billed hours x 0.5987 | 1.710037 + 4.457172 + 0.957920 | same |
 | Claude subscription arm | unpriced, never in a cost per trusted page | 0 | 0 |
 | A0 incumbent, local CPU | production COGS not measured | 0 | 0 |
-| Arm H3 (Anthropic API) | **BLOCKED: no key, no register row.** Estimate from the subscription arm's measured tokens x list price 2 / 10 USD per 1M: 0.013162 to 0.014502 per page-run (plan assumed 0.024). API image-token counts UNVERIFIED | none | 5.923 to 6.526 |
-| **Expected total** | | **13.713129** | **20.239029** (high end) |
-| + 30 percent contingency (as the SC-1 plan) | | 17.83 | 26.31 |
+| Arm H3 (Anthropic API), capped at 360 of 450 page-runs | **BLOCKED: no key, no register row.** Priced at the HIGHER of the token estimate (0.0145; subscription tokens x list price 2 / 10 USD per 1M, API image-token counts UNVERIFIED) and the SC-1 plan price 0.024: 360 x 0.024 | none | 8.640 |
+| **Expected total** | | **13.713129** | **22.353129** |
+| + 30 percent contingency (as the SC-1 plan) | | 17.83 | 29.06 |
+
+**H3 cap and the breach (review r1 note 4).** With all 450 page-runs at the plan price 0.024 the expected total is 24.513129 and 31.87 with contingency, which is ABOVE the proposed USD 30 cap (at the low estimate it would be 20.24, which is why the earlier table looked comfortable). This plan therefore limits arm H3 to 360 page-runs (`h2_plan.H3_MAX_PAGE_RUNS`; 29.06 with contingency, under 30). That is a scope reduction: H3 is then evaluated on a subset, and the subset (which 360 page-runs, drawn by a seed declared before the run) must be named in the preregistration before it is frozen. The alternative, all 450 page-runs, **breaches the USD 30 cap by 1.87 and needs the lead's explicit cost decision** (raise the cap to 32, or accept running without contingency cover). `cost_table(..., with_h3=True)["h3_all_page_runs_at_plan_price"]` prints that scenario and `breaches_cap`.
 
 The SC-1 plan's P3 line was 19.58 (25.46 with reserve), of which 10.80 was arm H3 at 0.024. The re-derived hybrid line is higher than the plan's (7.13 against 4.77) because it is built from billed pod hours; Gemini is higher because it ran synchronously (the plan row is batch). The dry run reproduces the plan's 19.5817 / 25.46 from the snapshot through the real ledger and, separately, the re-derived figures above to the micro-dollar (`H2_DRY_RUN.json` in the lane receipt).
 
-**Proposed ledger caps (the lead decides):** USD 20 without arm H3, USD 30 with it. Envelope arithmetic: ARENA-SC1-ENV-1 is 50; RTR-10 committed 6.471115; 43.528885 remain, so either cap leaves room for RTR-13 (plan 11.31). A one-off spend above USD 100 or any new recurring spend needs a chat confirmation (not triggered here). The paid run itself needs the founder to paste one launcher line.
+**Proposed ledger caps (the lead decides):** USD 20 without arm H3 (17.83 with contingency), USD 30 with it (29.06 with contingency, H3 capped at 360 page-runs). Envelope arithmetic: ARENA-SC1-ENV-1 is 50; RTR-10 committed 6.471115; 43.528885 remain, so either cap leaves room for RTR-13 (plan 11.31). A one-off spend above USD 100 or any new recurring spend needs a chat confirmation (not triggered here). The paid run itself needs the founder to paste one launcher line.
+
+**Booking rule (review r1 notes 5 and 8).** RTR-10's "committed 6.471115" counts the pod arms twice: 720 per-page settles at request time x GPU rate (1.0990) plus the three pod overrun events (3.615315); billed spend is about 5.372. The envelope arithmetic is therefore conservative, but the RTR-12 runner must book pods at POD level only, as the dry run does, or the double count returns and trips the cap early. The run directory must be created fresh for each run and the watcher must check `run_id` inside `RUN_SUMMARY.json`, or a stale summary from a reused directory would delete every pod at the first poll.
 
 ## 5. Teardown (a step of RTR-12, not optional)
 

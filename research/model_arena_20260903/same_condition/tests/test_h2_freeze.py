@@ -7,7 +7,9 @@ No real H2 gold, no dev2 matrix, no Mistral number is used here: fixtures are ma
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import socket
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -197,20 +199,34 @@ def test_teardown_is_triggered_by_files_and_by_the_cap_never_by_nothing(tmp_path
     assert set(h2_plan.teardown_due(tmp_path, s, t0)) == {"podA", "podB"}
 
 
-def test_a_hard_kill_marker_ends_every_pod(tmp_path: Path) -> None:
-    (tmp_path / "STOPPED_BY_SIGNAL").write_text("", encoding="utf-8")
+@pytest.mark.parametrize("marker", ["STOP", "STOPPED_BY_SIGNAL"])  # STOP is the runbook command
+def test_a_hard_kill_marker_ends_every_pod(tmp_path: Path, marker: str) -> None:
+    (tmp_path / marker).write_text("", encoding="utf-8")
     due = h2_plan.teardown_due(tmp_path, _shards(tmp_path), datetime(2026, 12, 8, 9, 5, tzinfo=UTC))
-    assert set(due.values()) == {"STOP_MARKER_PRESENT:STOPPED_BY_SIGNAL"}
+    assert set(due.values()) == {f"STOP_MARKER_PRESENT:{marker}"}
 
 
 # ---------------------------------------------------------------- custody
 
 
+SCORER = b"# synthetic scorer v1\n"
+# the pin format: sha256 of "<file sha256>  <file name>\n" lines (stated here so a change shows)
+SCORER_SHA = (
+    "sha256:"
+    + hashlib.sha256(f"{hashlib.sha256(SCORER).hexdigest()}  scorer.py\n".encode()).hexdigest()
+)
+
+
+def _open(log: AccessLog, grant: str, path: Path, **kw: Any) -> bytes:
+    return custodian.open_gold(
+        log, grant, path, scorer_paths=[log.path.parent / "scorer.py"], now=NOW, **kw
+    )
+
+
 def _sealed(tmp: Path, content: bytes = b"synthetic gold\n") -> tuple[AccessLog, Path]:
     gold = tmp / "synthetic.jsonl"
     gold.write_bytes(content)
-    import hashlib
-
+    (tmp / "scorer.py").write_bytes(SCORER)
     log = AccessLog(tmp / "access.jsonl")
     custodian.seal(
         log,
@@ -230,6 +246,7 @@ def _pre() -> dict[str, Any]:
         "policies_sha256": SHA,
         "runner_code_sha256": SHA,
         "a0_raw_manifest_sha256": SHA,
+        "scorer_code_sha256": SCORER_SHA,
         "h2_manifest_sha256": custodian.H2_MANIFEST_SHA256,
         "arm_raw_manifests": {
             "a": {"sha256": SHA, "created_at": "2026-12-08T09:00:00Z"},
@@ -241,18 +258,18 @@ def _pre() -> dict[str, Any]:
 def test_happy_path_opens_once_and_logs_every_step(tmp_path: Path) -> None:
     log, gold = _sealed(tmp_path)
     grant = custodian.request_open(log, _pre(), requester="lead", now=NOW)
-    assert custodian.open_gold(log, grant, gold, now=NOW) == b"synthetic gold\n"
+    assert _open(log, grant, gold) == b"synthetic gold\n"
     assert [e["event"] for e in AccessLog(log.path).events] == ["seal", "grant", "open"]
 
 
 def test_a_second_open_is_refused_even_with_fresh_preconditions(tmp_path: Path) -> None:
     log, gold = _sealed(tmp_path)
     grant = custodian.request_open(log, _pre(), requester="lead", now=NOW)
-    custodian.open_gold(log, grant, gold, now=NOW)
+    _open(log, grant, gold)
     with pytest.raises(CustodyError) as e1:
         custodian.request_open(log, _pre(), requester="lead", now=NOW)
     with pytest.raises(CustodyError) as e2:
-        custodian.open_gold(log, grant, gold, now=NOW)
+        _open(log, grant, gold)
     assert e1.value.code == e2.value.code == "ALREADY_OPENED"
     assert log.of("refused")  # refusals are touches too
 
@@ -265,6 +282,7 @@ def test_a_second_open_is_refused_even_with_fresh_preconditions(tmp_path: Path) 
         "policies_sha256",
         "runner_code_sha256",
         "a0_raw_manifest_sha256",
+        "scorer_code_sha256",
         "prereg_frozen_at",
         "arm_raw_manifests",
     ],
@@ -315,7 +333,7 @@ def test_the_custodian_cannot_request_their_own_open_and_an_unsealed_log_refuses
     with pytest.raises(CustodyError, match="NOT_SEALED"):
         custodian.request_open(empty, _pre(), requester="lead", now=NOW)
     with pytest.raises(CustodyError, match="GRANT_UNKNOWN"):
-        custodian.open_gold(log, "nope", tmp_path / "synthetic.jsonl", now=NOW)
+        _open(log, "nope", tmp_path / "synthetic.jsonl")
 
 
 def test_a_file_that_is_not_the_sealed_one_is_refused_after_the_open_is_logged(
@@ -325,7 +343,7 @@ def test_a_file_that_is_not_the_sealed_one_is_refused_after_the_open_is_logged(
     grant = custodian.request_open(log, _pre(), requester="lead", now=NOW)
     gold.write_bytes(b"tampered\n")
     with pytest.raises(CustodyError, match="GOLD_SHA_MISMATCH"):
-        custodian.open_gold(log, grant, gold, now=NOW)
+        _open(log, grant, gold)
     assert log.of("open")  # write-ahead: the attempt stays on record and H2 cannot be opened again
 
 
@@ -333,7 +351,7 @@ def test_the_open_line_is_written_before_the_file_is_read(tmp_path: Path) -> Non
     log, _ = _sealed(tmp_path)
     grant = custodian.request_open(log, _pre(), requester="lead", now=NOW)
     with pytest.raises(FileNotFoundError):
-        custodian.open_gold(log, grant, tmp_path / "missing.jsonl", now=NOW)
+        _open(log, grant, tmp_path / "missing.jsonl")
     assert log.of("open")  # the read failed, the attempt is still on record
 
 
@@ -353,7 +371,7 @@ def test_a_dry_run_never_names_the_real_h2_file_or_bytes(tmp_path: Path) -> None
     grant = custodian.request_open(log, _pre(), requester="lead", now=NOW)
     real = tmp_path / "build" / "eg04" / "gold.sealed.jsonl"
     with pytest.raises(CustodyError, match="DRYRUN_TOUCHES_H2"):
-        custodian.open_gold(log, grant, real, now=NOW, dry_run=True)
+        _open(log, grant, real, dry_run=True)
     assert not log.of("open")  # refused before anything was read or logged
     assert custodian.H2_GOLD_SEALED_SHA256.startswith("sha256:34cb15b4")
     assert gold.exists()
@@ -435,3 +453,174 @@ def test_prereg_is_a_proposal_not_a_freeze_and_nothing_is_calibrated() -> None:
         == doc["hypotheses"][1]["strata"]
         == "R and H separately, never pooled"
     )
+
+
+# ---------------------------------------------------------------- review r1 fixes
+
+
+def _granted(tmp: Path) -> tuple[AccessLog, Path, str]:
+    log, gold = _sealed(tmp)
+    return log, gold, custodian.request_open(log, _pre(), requester="lead", now=NOW)
+
+
+def test_a_stale_instance_cannot_open_after_another_instance_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log_a, gold, grant = _granted(tmp_path)
+    log_b = AccessLog(log_a.path)  # loaded before A opens: B holds the grant too
+    _open(log_a, grant, gold)
+    reads: list[Path] = []
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda self: reads.append(self) or real(self))
+    with pytest.raises(CustodyError, match="LOG_STALE"):
+        _open(log_b, grant, gold)
+    assert gold not in reads  # refused before the gold was read
+    assert [e["event"] for e in AccessLog(log_a.path).events] == ["seal", "grant", "open"]
+
+
+def test_a_stale_instance_cannot_request_or_seal_and_a_fresh_one_is_refused_by_name(
+    tmp_path: Path,
+) -> None:
+    log_a, gold, grant = _granted(tmp_path)
+    log_b = AccessLog(log_a.path)
+    _open(log_a, grant, gold)
+    with pytest.raises(CustodyError, match="LOG_STALE"):
+        custodian.request_open(log_b, _pre(), requester="lead", now=NOW)
+    with pytest.raises(CustodyError, match="ALREADY_OPENED"):
+        custodian.request_open(AccessLog(log_a.path), _pre(), requester="lead", now=NOW)
+
+
+def test_a_held_lock_refuses_every_touch_and_writes_nothing(tmp_path: Path) -> None:
+    log, gold, grant = _granted(tmp_path)
+    lock = log.path.with_name(log.path.name + ".lock")
+    lock.write_text("", encoding="utf-8")  # another process, or a crash
+    before = log.path.read_bytes()
+    with pytest.raises(CustodyError, match="LOG_LOCKED"):
+        _open(log, grant, gold)
+    assert log.path.read_bytes() == before and lock.exists()
+    lock.unlink()
+    _open(log, grant, gold)
+    assert not lock.exists()  # released after a successful touch
+
+
+def test_the_lock_is_released_when_a_touch_is_refused_as_stale(tmp_path: Path) -> None:
+    log_a, gold, grant = _granted(tmp_path)
+    log_b = AccessLog(log_a.path)
+    _open(log_a, grant, gold)
+    with pytest.raises(CustodyError, match="LOG_STALE"):
+        log_b.append("refused", NOW, code="X", requester="?")
+    assert not log_a.path.with_name(log_a.path.name + ".lock").exists()
+
+
+def test_the_open_line_is_fsynced_before_the_gold_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log, gold, grant = _granted(tmp_path)
+    order: list[str] = []
+    real_fsync, real_read = os.fsync, Path.read_bytes
+    monkeypatch.setattr(os, "fsync", lambda fd: order.append("fsync") or real_fsync(fd))
+    monkeypatch.setattr(
+        Path, "read_bytes", lambda self: order.append(f"read:{self.name}") or real_read(self)
+    )
+    _open(log, grant, gold)
+    assert order.index("fsync") < order.index("read:synthetic.jsonl")
+
+
+def test_the_scorer_must_be_the_pinned_one_before_anything_is_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log, gold, grant = _granted(tmp_path)
+    (tmp_path / "scorer.py").write_bytes(SCORER + b"# edited\n")
+    reads: list[Path] = []
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda self: reads.append(self) or real(self))
+    with pytest.raises(CustodyError, match="SCORER_HASH_MISMATCH"):
+        _open(log, grant, gold)
+    assert gold not in reads and not log.of("open")  # gold untouched, H2 still unopened
+    assert log.of("refused")[-1]["code"] == "SCORER_HASH_MISMATCH"
+    (tmp_path / "scorer.py").write_bytes(SCORER)
+    assert _open(log, grant, gold) == b"synthetic gold\n"  # the right scorer still opens
+
+
+def test_the_grant_records_the_scorer_pin_and_a_bad_pin_is_refused(tmp_path: Path) -> None:
+    log, _, _ = _granted(tmp_path)
+    assert log.of("grant")[0]["scorer_code_sha256"] == SCORER_SHA
+    log2, _ = _sealed(tmp_path / "x") if (tmp_path / "x").mkdir() is None else (None, None)
+    assert log2 is not None
+    with pytest.raises(CustodyError, match="PRECONDITION_BAD:scorer_code_sha256"):
+        custodian.request_open(
+            log2, _pre() | {"scorer_code_sha256": "nope"}, requester="lead", now=NOW
+        )
+
+
+def test_timestamps_must_be_fixed_width_utc(tmp_path: Path) -> None:
+    log, _ = _sealed(tmp_path)
+    with pytest.raises(CustodyError, match="PRECONDITION_MISSING:prereg_frozen_at"):
+        custodian.request_open(
+            log,
+            _pre() | {"prereg_frozen_at": "2026-12-08T17:00:00+09:00"},
+            requester="lead",
+            now=NOW,
+        )
+    pre = _pre()
+    pre["arm_raw_manifests"]["a"]["created_at"] = "2026-12-08T18:00:00+09:00"
+    with pytest.raises(CustodyError, match=r"PRECONDITION_BAD:arm_raw_manifests\.a"):
+        custodian.request_open(log, pre, requester="lead", now=NOW)
+
+
+def test_a_renamed_copy_of_the_real_h2_bytes_is_refused_in_a_dry_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log, gold, grant = _granted(tmp_path)
+    digest = "sha256:" + hashlib.sha256(gold.read_bytes()).hexdigest()
+    monkeypatch.setattr(custodian, "H2_GOLD_SEALED_SHA256", digest)  # "the real digest"
+    with pytest.raises(CustodyError, match="DRYRUN_TOUCHES_H2"):
+        _open(log, grant, gold, dry_run=True)
+
+
+def test_h3_is_capped_and_priced_so_the_plan_price_fits_the_thirty_dollar_cap() -> None:
+    yes = h2_plan.cost_table(MEASURED, with_h3=True)
+    no = h2_plan.cost_table(MEASURED, with_h3=False)
+    h3 = next(line for line in yes["lines"] if line["arm"].startswith("h3_"))
+    assert h3["page_runs"] == h2_plan.H3_MAX_PAGE_RUNS == 360
+    assert h3["usd_per_page_run"] == 0.024  # the plan price, above the 0.0145 token estimate
+    assert h3["usd"] == pytest.approx(360 * 0.024)
+    assert yes["expected_plus_contingency_usd"] <= yes["proposed_cap_usd"] == 30.0
+    assert yes["fits_cap_with_contingency"] and no["fits_cap_with_contingency"]
+    assert no["proposed_cap_usd"] == 20.0
+
+
+def test_h3_on_all_page_runs_at_the_plan_price_is_a_declared_breach() -> None:
+    full = h2_plan.cost_table(MEASURED, with_h3=True)["h3_all_page_runs_at_plan_price"]
+    assert full["page_runs"] == 450
+    assert full["expected_plus_contingency_usd"] > 30.0 and full["breaches_cap"] is True
+    assert "explicit cost decision" in full["needs"]
+    assert "h3_all_page_runs_at_plan_price" not in h2_plan.cost_table(MEASURED, with_h3=False)
+
+
+def test_dry_run_h3_arm_books_only_its_capped_page_runs(tmp_path: Path) -> None:
+    r = h2_dry_run.run_measured(MEASURED, tmp_path, with_h3=True, cap=30.0)
+    table = h2_plan.cost_table(MEASURED, with_h3=True)
+    assert r["ledger_usd"] == pytest.approx(table["expected_usd"], abs=1e-3)
+    assert r["fits_cap_with_contingency"] is True
+
+
+def test_the_prereg_is_hashed_byte_for_byte_on_every_platform() -> None:
+    attrs = (PREREG.parents[2] / ".gitattributes").read_text(encoding="utf-8").splitlines()
+    assert "docs/audit/ARENA_PREREG_H1_H5_PROPOSED_20261207.json -text" in attrs
+
+
+def test_scorer_digest_is_order_independent_and_pins_names_and_bytes(tmp_path: Path) -> None:
+    a, b = tmp_path / "a.py", tmp_path / "b.py"
+    a.write_bytes(b"one\n")
+    b.write_bytes(b"two\n")
+    d = custodian.scorer_digest([a, b])
+    assert d == custodian.scorer_digest([b, a])
+    b.write_bytes(b"two!\n")
+    assert custodian.scorer_digest([a, b]) != d
+
+
+def test_fits_cap_is_computed_not_asserted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(h2_plan, "CAP_USD", {False: 10.0, True: 25.0})
+    assert h2_plan.cost_table(MEASURED, with_h3=False)["fits_cap_with_contingency"] is False
+    assert h2_plan.cost_table(MEASURED, with_h3=True)["fits_cap_with_contingency"] is False
