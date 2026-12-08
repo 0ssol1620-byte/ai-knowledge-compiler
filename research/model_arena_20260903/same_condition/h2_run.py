@@ -399,8 +399,10 @@ def preflight(run: H2Run, farm: dict[str, h2_pods.PodFarm], now: datetime) -> li
     for marker in STOP_MARKERS:
         if (run.run_dir / marker).exists():
             probs.append(f"{marker} is in the run directory: a person removes it before a new run")
-    if run.outputs.exists() and any(run.outputs.iterdir()):
-        probs.append("outputs/ already holds rows: a new run needs a new run directory")
+    for arm in run.arms:  # A0 is a separate step and may already have written its own rows
+        arm_dir = run.outputs / arm
+        if arm_dir.exists() and any(arm_dir.glob("*.json")):
+            probs.append(f"outputs/{arm} already holds rows: a new run needs a new run directory")
     if (run.run_dir / SUMMARY_FILE).exists():
         probs.append(f"{SUMMARY_FILE} already exists: a new run needs a new run directory")
     return probs

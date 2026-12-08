@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[4]  # core-rtr11
-DOC = REPO / "docs/audit/ARENA_PREREG_H1H5_RTR12_FROZEN_20261208.json"
+DOC = REPO / "docs/audit/ARENA_PREREG_H1H5_RTR12_FROZEN2_20261208.json"
 SC = REPO / "research/model_arena_20260903/same_condition"
 
 
@@ -35,7 +35,7 @@ def doc() -> dict:
 
 def test_the_prereg_is_hashed_byte_for_byte_on_every_platform() -> None:
     lines = (REPO / ".gitattributes").read_text("utf-8").splitlines()
-    assert "docs/audit/ARENA_PREREG_H1H5_RTR12_FROZEN_20261208.json -text" in lines
+    assert "docs/audit/ARENA_PREREG_H1H5_RTR12_FROZEN2_20261208.json -text" in lines
 
 
 def test_it_is_frozen_and_labelled(doc: dict) -> None:
