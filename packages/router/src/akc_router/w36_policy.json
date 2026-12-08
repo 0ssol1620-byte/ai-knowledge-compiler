@@ -1,0 +1,98 @@
+{
+  "policy_version": "w36-08-router-1.0.0",
+  "decided_at": "2026-12-08",
+  "decision_doc": "docs/audit/ARENA_W36_08_ROUTER_DECISION_20261208.md",
+  "result_doc": "docs/audit/ARENA_RTR12_RESULT_20261208.md",
+  "vocabulary": ["V_CLEAN", "V_TABLE_DENSE", "V_DEGRADED", "V_NON_TEXT", "V_UNREADABLE"],
+  "vocabulary_sha256": "3f68ec9b60902d41868987303bd531df21e3567d8101f7d47c245e8ca3accf82",
+  "gate_model_id": "sionic-ai/jev-omni",
+  "gate": {
+    "prompt_usd_per_token": 0.0000000126,
+    "completion_usd_per_token": 0.0,
+    "observed_input_tokens_low": 1366,
+    "observed_input_tokens_high": 1391,
+    "settle_usd_micro_per_call": 18,
+    "reserve_usd_micro_per_call": 413,
+    "cap_usd_micro_per_run": 250000
+  },
+  "readers": [
+    {
+      "arm_id": "mistral_ocr_4",
+      "reader": "mistral_ocr_4",
+      "admitted": true,
+      "role": "the only paid reader: best degraded stratum and best cost per trusted page",
+      "evidence": "docs/audit/ARENA_RTR12_RESULT_20261208.md sections 1-2 (R 0.9211 / H 0.8997, 256 trusted, 4000 micro-dollars per page plan and billed, 0.00703 USD per trusted page)",
+      "stratum_yield_r": 0.9211,
+      "stratum_yield_h": 0.8997,
+      "trusted_pages_of_450": 256,
+      "plan_usd_micro_per_page": 4000,
+      "observed_usd_micro_per_page": 4000,
+      "exclusion": null
+    },
+    {
+      "arm_id": "a0_incumbent",
+      "reader": "native_text",
+      "admitted": false,
+      "role": "free local incumbent; keeps the native path, loses as an OCR reader",
+      "evidence": "docs/audit/ARENA_RTR12_RESULT_20261208.md section 3 H4 (R 0.6973 vs 0.9257, H 0.1113, 0 of 225 all-exact H pages)",
+      "stratum_yield_r": 0.6973,
+      "stratum_yield_h": 0.1113,
+      "trusted_pages_of_450": 33,
+      "plan_usd_micro_per_page": 0,
+      "observed_usd_micro_per_page": 0,
+      "exclusion": "W36_EXCLUDED_H4_REJECTED"
+    },
+    {
+      "arm_id": "mineru",
+      "reader": "hold",
+      "admitted": false,
+      "role": "C0, cheap CPU pod reader",
+      "evidence": "docs/audit/ARENA_RTR12_RESULT_20261208.md section 1 (H yield 0.1525, 0 all-exact H pages, false-accept 66.2%)",
+      "stratum_yield_r": 0.7815,
+      "stratum_yield_h": 0.1525,
+      "trusted_pages_of_450": 59,
+      "plan_usd_micro_per_page": 3800,
+      "observed_usd_micro_per_page": 10049,
+      "exclusion": "W36_EXCLUDED_DEGRADED_STRATUM_UNUSABLE"
+    },
+    {
+      "arm_id": "mineru_vlm",
+      "reader": "hold",
+      "admitted": false,
+      "role": "C3, three-pod hybrid VLM reader",
+      "evidence": "docs/audit/ARENA_RTR12_RESULT_20261208.md sections 2-3 (H 0.8555 vs 0.8997, false-accept 5.36%, H3 no routing gain)",
+      "stratum_yield_r": 0.9257,
+      "stratum_yield_h": 0.8555,
+      "trusted_pages_of_450": 242,
+      "plan_usd_micro_per_page": 9905,
+      "observed_usd_micro_per_page": 10043,
+      "exclusion": "W36_EXCLUDED_NO_ROUTING_GAIN"
+    },
+    {
+      "arm_id": "ovisocr3",
+      "reader": "hold",
+      "admitted": false,
+      "role": "C7, cheap pod reader with the best list price",
+      "evidence": "docs/audit/ARENA_RTR12_RESULT_20261208.md sections 2-3 (H 0.8387 vs 0.8997, false-accept 5.58%, H3 no routing gain)",
+      "stratum_yield_r": 0.9024,
+      "stratum_yield_h": 0.8387,
+      "trusted_pages_of_450": 218,
+      "plan_usd_micro_per_page": 2129,
+      "observed_usd_micro_per_page": 10036,
+      "exclusion": "W36_EXCLUDED_NO_ROUTING_GAIN"
+    },
+    {
+      "arm_id": "gemini_4_hydrogen",
+      "reader": "hold",
+      "admitted": false,
+      "role": "hosted API challenger",
+      "evidence": "docs/audit/ARENA_RTR12_RESULT_20261208.md section 1 (R 0.5848 / H 0.5963; 113 of 900 pages refused with RECITATION)",
+      "stratum_yield_r": 0.5848,
+      "stratum_yield_h": 0.5963,
+      "trusted_pages_of_450": 139,
+      "plan_usd_micro_per_page": 10640,
+      "observed_usd_micro_per_page": 10065,
+      "exclusion": "W36_EXCLUDED_RECITATION_REFUSALS"
+    }
+  ]
+}
