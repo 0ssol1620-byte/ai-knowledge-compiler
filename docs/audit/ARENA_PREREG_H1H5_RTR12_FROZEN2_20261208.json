@@ -1,0 +1,437 @@
+{
+ "id": "ARENA-SC1-PREREG-H1H5-RTR12-FROZEN2-20261208",
+ "status": "FROZEN",
+ "frozen_at": "2026-12-08T05:59:13Z",
+ "frozen_by": "lead:김영솔(@kimyeongsol9) · reviewer:pickle-track-b-rtr12-20261208 (SELF-REVIEW: the same agent applied the fixes; disclosed in the review receipt, a post-hoc independent review of df2532d is recommended)",
+ "plan": "A — arm H3 (Anthropic API) not bought; every pod arm bought (C0 x1, C3 x3, C7 x1); ledger cap USD 20 (founder decision, 2026-12-08)",
+ "supersedes": "ARENA-SC1-PREREG-H1H5-RTR12-FROZEN-20261208 (v1, committed 5a18f91) — v1's frozen_at 2026-12-08T06:41:00Z was written 42 minutes in the future; no H2 output existed at the time of the correction, and A0's raw run is repeated after this timestamp. Everything else in v1 carries over unchanged.",
+ "proposed_by": "WO-RTR-11b implementer (core lane core-rtr11); WO-RTR-12-PREP (track B) wrote the A-plan draft",
+ "calibrated": false,
+ "calibration_note": "CalibrationTable.calibrated stays false. Every margin below is a proposal (UNCALIBRATED_PROPOSAL), not a measured or calibrated threshold.",
+ "freeze_rule": "preregistration.sha256 in the benchmark receipt is the sha256 of the exact bytes of this file at the freeze commit (docs/audit/ARENA_PREREG_H1H5_RTR12_FROZEN_20261208.json, .gitattributes -text). Any later edit is a NEW preregistration id. frozen_at must precede every H2 arm receipt and every raw H2 output (custodian precondition FREEZE_NOT_BEFORE_RUN: created_at <= frozen_at is refused).",
+ "scope": "SEC EDGAR raster pages only: English, born-digital HTML prints; stratum H is synthetic degradation (scan_poor), not real scans. 225 source pages per stratum (RTR-9 H2 manifest). Not covered: real scans, Korean, charts, handwriting, non-SEC layouts. Nothing concluded here holds outside this scope.",
+ "strata": "R and H are reported and decided separately. They are never pooled, averaged or weighted into one number.",
+ "naming_note": "H1..H5 are HYPOTHESES; 'arm H3/H4/H5' are the plan's optional arms. H3 alone is banned as an abbreviation.",
+ "budget": {
+  "ledger_cap_usd": 20.0,
+  "expected_usd": 13.713129,
+  "expected_plus_30pct_usd": 17.827068,
+  "headroom_after_contingency_usd": 2.1729,
+  "pod_reservations_usd": 9.279849,
+  "pod_cap_hours_total": 15.5,
+  "hosted_expected_usd": {
+   "mistral_ocr_4": 1.8,
+   "gemini_4_hydrogen": 4.788
+  },
+  "booking_rule": "pod arms are booked at POD level only: one reservation per pod at its farm lifetime cap when pod-add registers it, one settle from the bill after teardown. No per-page reservation or settle for a pod arm (RTR-10 booked both and reported 6.471115 for about 5.372 of billed spend).",
+  "unverified": "Mistral and Gemini account credits are not exposed by any API (the two keys answer /models 200). The disk line item behind 0.0087 USD/h is unreadable through the API; its worst-case effect over all 15.5 pod-cap hours is +0.0264 USD."
+ },
+ "arms": {
+  "mistral_ocr_4": {
+   "input": "page PNG",
+   "pages_runs": 450,
+   "price_usd": 1.8,
+   "kind": "hosted"
+  },
+  "gemini_4_hydrogen": {
+   "input": "page PNG",
+   "page_runs": 450,
+   "price_usd": 4.788,
+   "kind": "hosted",
+   "decoding": "synchronous, thinking LOW, maxOutputTokens 8192"
+  },
+  "mineru": {
+   "input": "native PDF",
+   "page_runs": 450,
+   "pods": 1,
+   "lifetime_cap_h": 3.25,
+   "reserve_usd": 1.945775
+  },
+  "mineru_vlm": {
+   "input": "native PDF",
+   "page_runs": 450,
+   "pods": 3,
+   "pages_per_pod": 150,
+   "lifetime_cap_h": 3.375,
+   "reserve_usd": 2.020612
+  },
+  "ovisocr3": {
+   "input": "page PNG",
+   "page_runs": 450,
+   "pods": 1,
+   "lifetime_cap_h": 2.125,
+   "reserve_usd": 1.272238
+  },
+  "a0_incumbent": {
+   "input": "text layer (R) / rendered PNG (H)",
+   "page_runs": 450,
+   "price_usd": 0.0,
+   "config": "RapidOCR 3.9.2, det PP-OCRv6_det_small, rec PP-OCRv6_rec_small (multi_pass), use_cls false; ko_pass (korean rec) reported alongside as a descriptive variant",
+   "production_definition": "UNVERIFIED (D14: the production 2-pass label is a track A question); H4 is therefore descriptive"
+  },
+  "claude_cli_subscription": {
+   "status": "NOT RUN in RTR-12 (D4: technical comparison only, unpriced, never in a cost per trusted page, its own receipt)"
+  },
+  "arm_h3_anthropic_api": {
+   "status": "NOT BOUGHT (founder decision)",
+   "arm_h4_haiku": "NOT BOUGHT",
+   "arm_h5_opus": "NOT BOUGHT"
+  }
+ },
+ "metrics": {
+  "yield": "exactly read gold critical fields / ALL gold critical fields of the stratum; a page with a failure class counts all its fields wrong",
+  "false_accept_field_rate": "NOT the S4 recipe's false-accept rate: (gold fields on pages with no failure class that are not exactly read) / (gold fields on those pages); denominators differ by arm and are printed as k/n",
+  "false_accept_policy": "S4 definition, only for a replayed hold policy: (accepted fields not exactly read) / (accepted fields); held fields counted, never accepted",
+  "trusted_page": "a page with no failure class and every gold critical field exact (an oracle count; not a page a system can vouch for at run time)",
+  "cost_per_trusted_page": "total cost of the arm or policy over ALL page-runs divided by trusted pages; billed if available, else derived lower bound, else list price; the basis is stated per row and never mixed. Unpriced arms have none.",
+  "failures": "operational (pod lost, HTTP 5xx, timeout, transport) and semantic (empty, malformed, provider refusal) are separate buckets with their own denominators. A refusal is a semantic failure, never retried, never leaves a denominator. A page whose values are merely wrong has NO failure class: its exact_fields carries the partial count (otherwise a wrong value would zero the page and turn the yield metric into a per-page one).",
+  "failure_class_implementation": "h2_score.py: operational:<kind> when the arm produced no page; semantic:empty_output / semantic:unreadable_output / semantic:no_gold_fields; otherwise none"
+ },
+ "scoring": {
+  "reader": {
+   "id": "reader-v1",
+   "file": "benchmark/screen/critical_fields.py",
+   "sha256": "sha256:ad0426213092ae4ce1e00796c07204524442db2f1310995ea4c01ed52d98d8e3",
+   "rule": "score_critical_fields: the canonical value of the first token of the field's kind after the field's anchor; exact decimal arithmetic; a refused token is never replaced by a later one"
+  },
+  "normaliser": {
+   "id": "normalise_v2+arms",
+   "sha256": "sha256:2df04a61af3f0f66305c4290d1a4015e1b40e250f98470fd48d8ccb74d833651",
+   "files": [
+    "normalise_v2.py",
+    "normalise_v1.py"
+   ],
+   "arms": {
+    "mistral_ocr_4": "mineru",
+    "gemini_4_hydrogen": "mineru",
+    "claude_cli_subscription": "mineru",
+    "a0_incumbent": "mineru",
+    "mineru": "mineru",
+    "mineru_vlm": "mineru_vlm",
+    "ovisocr3": "ovis_ocr3"
+   },
+   "why": "the hybrid readers answer in HTML tables; read raw, reader v1 refuses every value and C0/C3/C7 score 0.000 (measured on dev2)"
+  },
+  "scorer_bundle": {
+   "dir": "custody/h2/inbox/scorer",
+   "files": [
+    "critical_fields.py",
+    "custodian.py",
+    "custody_run.py",
+    "h2_score.py",
+    "normalise_v1.py",
+    "normalise_v2.py",
+    "policies.py"
+   ],
+   "scorer_code_sha256": "sha256:e377f5df8e3cbb3980cb7f0ff6dc95b01155b9d010e7447f9f2fee537b02268f",
+   "flat": true,
+   "no_bytecode": "sys.dont_write_bytecode = True"
+  },
+  "scorer_self_check": "h2_score.py refuses to import unless reader v1 and normalise_v2 + the arm map are the pinned bytes (READER_V1_SHA256, NORMALISER_PIN)"
+ },
+ "policy_set_frozen_on_dev2": {
+  "policies": [
+   "single:<arm> — each single reader alone (its own fields, taken as they come)",
+   "s4_recipe — C3 mineru_vlm primary, C7 ovisocr3 peer, accept only on agreement",
+   "api_peer — Mistral + Gemini (D2), accept only on agreement",
+   "per_class — route each field by its kind to the dev2 leader for that kind and stratum",
+   "expected_verified_cost — route each page to the verifier pair with the lowest dev2 USD per accepted-and-exact field, accept only on agreement"
+  ],
+  "verification_rule": "accept a field only when both readers produced the same canonical value; a field the peer did not produce is held, never accepted",
+  "rule": "every policy, prompt, normaliser and threshold is frozen on dev2 and hashed before any H2 output exists, then run once on H2. A policy changed after seeing H2 labels is a new policy version and needs a new holdout.",
+  "execution": "every arm reads every page unconditionally and in parallel; policies are replayed offline on the stored matrix (the conditional-second-reader shape is never executed)",
+  "fitted_parameters": {
+   "per_class": {
+    "R": {
+     "number": "mistral_ocr_4",
+     "date": "mistral_ocr_4",
+     "identifier": "mistral_ocr_4"
+    },
+    "H": {
+     "number": "mistral_ocr_4",
+     "date": "mistral_ocr_4",
+     "identifier": "mistral_ocr_4"
+    }
+   },
+   "evc_pair": {
+    "R": [
+     "mistral_ocr_4",
+     "ovisocr3"
+    ],
+    "H": [
+     "mistral_ocr_4",
+     "ovisocr3"
+    ]
+   },
+   "evc_usd_per_accepted_exact": {
+    "R": 0.000461,
+    "H": 0.00054
+   }
+  },
+  "dev2_matrix": {
+   "file": "work/rtr12_run/dev2_matrix.json",
+   "sha256": "sha256:4524fbdd1093e736a66b842dab31448453d32b3956fe7c2ee4905c5a7a348846",
+   "page_runs": 120,
+   "arms": 6,
+   "note": "per-field exactness of the RTR-10 dev2 raw outputs with reader v1 + normaliser v2; gold fields are all kind=number (682 of 682), so per-class routing has one leader per stratum"
+  },
+  "dev2_replay": {
+   "file": "work/rtr12_run/dev2_policies.json",
+   "sha256": "sha256:c3d216a25ff321ede23d10334f8f3736ee5a185a79c7ec33490bd9a5ef7751e0",
+   "in_sample": true,
+   "trusted_page_rate": {
+    "single:mistral_ocr_4": {
+     "R": 0.716667,
+     "H": 0.566667
+    },
+    "single:mineru_vlm": {
+     "R": 0.7,
+     "H": 0.5
+    },
+    "single:ovisocr3": {
+     "R": 0.65,
+     "H": 0.483333
+    },
+    "single:gemini_4_hydrogen": {
+     "R": 0.45,
+     "H": 0.333333
+    },
+    "s4_recipe": {
+     "R": 0.65,
+     "H": 0.416667
+    },
+    "api_peer": {
+     "R": 0.433333,
+     "H": 0.333333
+    },
+    "per_class": {
+     "R": 0.716667,
+     "H": 0.566667
+    },
+    "expected_verified_cost": {
+     "R": 0.633333,
+     "H": 0.483333
+    }
+   },
+   "false_accept_rate_H": {
+    "single:mistral_ocr_4": 0.0384,
+    "single:mineru_vlm": 0.06,
+    "single:ovisocr3": 0.070588,
+    "single:gemini_4_hydrogen": 0.03112,
+    "s4_recipe": 0.011236,
+    "api_peer": 0.008791,
+    "per_class": 0.0384,
+    "expected_verified_cost": 0.009107
+   },
+   "note": "fitted and replayed on the same 120 dev2 page-runs: a falsification of the policy set, not an H2 result"
+  }
+ },
+ "statistics": {
+  "interval": "95 percent, page-clustered paired bootstrap (resample pages, B = 2000, fixed seed); exact McNemar on page-level all-exact; Wilson intervals on single rates are labelled optimistic because fields cluster in pages",
+  "non_inferiority_rule": "A is non-inferior to B at margin m when the lower 95 percent bound of (A minus B) exceeds minus m",
+  "superiority_rule": "A is better than B when the lower 95 percent bound of (A minus B) exceeds 0",
+  "ratio_rule": "a cost ratio is decided on the upper 95 percent bound of the paired bootstrap ratio",
+  "underpowered_rule": "a comparison whose margin is below (z_alpha + z_beta) x projected SE (one-sided 0.025, power 0.80, true difference 0) is declared UNDERPOWERED here, before H2 opens, and is reported as descriptive with its interval; never as supported or not supported",
+  "underpowered_pairs_yield_margin_0_03": {
+   "count": 15,
+   "of": 20,
+   "source": "work/rtr12/plan_a_arith.json / PREREGISTRATION_DRAFT_A §7 table"
+  },
+  "policy_level_power": "not computable (the RTR-10 matrix held page counts only); H3's 'supported' therefore means 'no gain detected at this resolution', never 'equivalent'"
+ },
+ "hypotheses": [
+  {
+   "id": "H1",
+   "statement": "API-only matches or beats the hybrid on trusted output, cost per trusted page and operational simplicity.",
+   "scope": "API-only means Mistral + Gemini (arm H3 is not bought)",
+   "margins": {
+    "yield_non_inferiority_absolute": 0.03,
+    "false_accept_non_inferiority_absolute": 0.03,
+    "cost_per_trusted_ratio_upper_bound_max": 1.2
+   },
+   "margin_status": "UNCALIBRATED_PROPOSAL",
+   "decision_rule": "supported only if, in BOTH strata, the best API-only policy is non-inferior on yield and false-accept at the margins and the upper 95 percent bound of its cost-per-trusted ratio to the best hybrid policy is at most 1.2; if the API arms win cost but not false-accept: inconclusive",
+   "power": "Mistral vs C3 resolvable in both strata (0.0057 / 0.0288); Mistral vs C7 on H UNDERPOWERED (0.0303); Gemini pairs UNDERPOWERED"
+  },
+  {
+   "id": "H2",
+   "statement": "The hybrid beats API-only on the degraded stratum H at a lower cost per trusted page than the cheapest API policy that matches its false-accept.",
+   "margins": {
+    "yield_superiority_lower_bound_above": 0.0,
+    "matched_false_accept_tolerance_absolute": 0.03
+   },
+   "margin_status": "UNCALIBRATED_PROPOSAL",
+   "decision_rule": "supported only if the lower 95 percent bound of (best hybrid minus best API-only) yield on H is above 0 AND its cost per trusted page is below the cheapest API-only policy whose false-accept is within 0.03; both directions reported",
+   "power": "the superiority test's power is not in POWER_STATEMENT.json; reported with its interval, and 'UNDERPOWERED' is declared here"
+  },
+  {
+   "id": "H3",
+   "statement": "Routing does not beat the best single arm.",
+   "margins": {
+    "gain_in_cost_per_trusted_page_relative": 0.15,
+    "false_accept_non_inferiority_absolute": 0.03
+   },
+   "margin_status": "UNCALIBRATED_PROPOSAL",
+   "decision_rule": "a policy beats the best single arm only if its cost per trusted page is at least 15 percent lower, the upper 95 percent bound of the paired ratio is below 1, and its false-accept is non-inferior; H3 is 'supported' when no replayed policy does (no gain detected at this resolution, never 'equivalent')",
+   "if_supported": "the router's first activation is 'incumbent stays'"
+  },
+  {
+   "id": "H4",
+   "statement": "The incumbent A0 (native text plus RapidOCR) is within margin of the best arm on stratum R.",
+   "margins": {
+    "yield_non_inferiority_absolute": 0.03
+   },
+   "margin_status": "UNCALIBRATED_PROPOSAL",
+   "status": "DESCRIPTIVE ONLY: A0 raw outputs exist for dev2 and are produced for H2 (multi_pass), but the production definition (D14: one RapidOCR pair vs the 2-pass label) is UNVERIFIED, so the A0 dev2 scoring cannot fix the margin; reported with its interval and never as supported"
+  },
+  {
+   "id": "H5",
+   "statement": "Batch and interactive outputs are equivalent for the hosted arms.",
+   "status": "NOT_RUN (D3)",
+   "margins": {
+    "identical_page_proportion_lower_bound_min": 0.9
+   },
+   "note": "no batch call is in this budget; Mistral batch pricing is unstated, so batch prices are used in no cost table, and no equivalence is claimed"
+  }
+ ],
+ "l8_gate": {
+  "rule": "real billed USD / 450 page-runs per pod arm, against the H2 plan price per page-run, threshold 1.5x",
+  "table_usd_per_page_run": {
+   "C0": 0.0038,
+   "C3": 0.009905,
+   "C7": 0.002129
+  },
+  "threshold": {
+   "C0": 0.0057,
+   "C3": 0.014858,
+   "C7": 0.003193
+  },
+  "circularity": "the table is the plan's expectation, so this gate is 'billed <= 1.5x plan' (a plan-adherence check), not an independent cost-table check",
+  "all_three_reported": "criteria (1) request time x GPU rate, (2) arithmetic on teardown, (3) real bill are all reported; only (3) gates",
+  "fail_consequence": "label and report; no after-the-fact exclusion (RTR-10 reported its L8 fail the same way)",
+  "timing": "a post-hoc check about one hour after deletion; the in-run protection is the reservation, the cap and the teardown rule"
+ },
+ "schema_pin": {
+  "option": "B",
+  "schema": {
+   "id": "parser-output.schema.json",
+   "sha256": "sha256:e7acb8a05c463d381846f2384f64222863a7c86f65099d002aa6689927300e51"
+  },
+  "file": "benchmark/schemas/parser-output.schema.json",
+  "input_class_rule": "the runner classifies every arm by input_mode (page image / native PDF / text layer) and one benchmark receipt holds one class only; a violation is a test failure",
+  "known_holes": [
+   "the receipt key ignores input_mode (closed by the runner rule + test)",
+   "the receipt key ignores prompt, decoding, price snapshot and candidate.* (they are pinned per arm and the key does not claim to cover them)"
+  ]
+ },
+ "seeds_and_corpus": {
+  "degrade_seed": "rtr12-h2-degrade-20261208",
+  "degrade_script": "benchmark.screen.degrade (core-rtr11 29284b9, after the PR #186 stack)",
+  "degrade_level": "scan_poor",
+  "parameters": "blur 0.6-1.2 / contrast 0.6-0.8 / dpi 100 / jpeg 35 / noise 10-24 / skew <= 2.5 deg (the dev2 table)",
+  "renderer": "pillow 12.3.0 / pypdfium2 4.30.0",
+  "manifest_450": {
+   "file_sha256": "sha256:a4bc9dc5a4233b4330587fdf5b3370759824a58ade03732e8c91b583559aff66",
+   "manifest_sha256": "sha256:17772d06b286352f54b203fb3bb01ac61527193b1a38fe77ba672030f2006a02",
+   "documents": 450,
+   "holdout_documents": 450
+  },
+  "manifest_225": {
+   "file_sha256": "sha256:067671c3ab628cb8cc859368e38524dea733abae53456f1b8a6b2ea65843dd7b",
+   "manifest_sha256": "sha256:48202887e9b905898c09923f52d9a7622ee06ca9d03a83398c495317ef4b5a3b",
+   "note": "the custodian's h2_manifest_sha256 is this 225-source digest; the 450 manifest is a separate hash the custodian code does not check (the runner and this document do)"
+  },
+  "degrade_receipt_sha256": "sha256:c39a8469117f46c28a264161b9de1e35a832864864deb82449869b850e111c77",
+  "shards": {
+   "salt": "arena-h2-v1",
+   "rule": "R and H dealt round-robin separately; C3 3 x 150",
+   "file_sha256": "sha256:6b0171a8dfb71fe65b43dfd31f0d5c524abd33bda0606186fed11e6c7960a085"
+  }
+ },
+ "run_artifacts": {
+  "farm_table": {
+   "file": "work/rtr12_run/h2_pod_farm.json",
+   "sha256": "sha256:667dbfc1342b1f8665d66d2548231ba5c316f982ded3e0d52516b5978487a0be"
+  },
+  "envelope": {
+   "file": "work/rtr12_run/envelope.json",
+   "sha256": "sha256:5269c364f032325a2185dec4eb963a24fdc8e3dda867b911ec51d1433ffce2dc",
+   "id": "ARENA-SC1-P2-RTR12",
+   "cap_usd": 20.0,
+   "phases": [
+    "H2"
+   ],
+   "expires_at": "2027-01-31T00:00:00Z"
+  },
+  "config": {
+   "file": "work/rtr12_run/h2_config.json",
+   "sha256": "sha256:792602605c656a157705fe94573a2216fa9e860062ba14f767efa10382a5a15f"
+  },
+  "h2_gold_file_sha256": "sha256:34cb15b43e4ce0e4cb77ac29a906f29ce91dcfed1843c19297a1ebb652337cae"
+ },
+ "code_pins": {
+  "runner_code_sha256": "sha256:27e4488debd5b09f579ec1b0ce9720c7a943144ca7991a91e02cc991bd0a5d8d",
+  "runner_files": [
+   "h2_run.py",
+   "h2_pods.py",
+   "canary.py",
+   "h2_plan.py",
+   "adapters.py",
+   "runner.py",
+   "ledger.py",
+   "outputs.py",
+   "h2_score.py"
+  ],
+  "runner_rule": "sha256 over the lines '<file sha256>  <file name>\\n', sorted by file name",
+  "policies_sha256": "sha256:800b14b2b45c98bebeaa07b8dacd1cc7f50e41c76622b7c822462160e9895c5b",
+  "custody_run_sha256": "sha256:5ed42acfdc51c729cbc74f1be601cb9ce7897b50424b2b2b3ede345b0e4c0bc3",
+  "git_head_of_the_reviewed_changes": "df2532d60ba5df204321cc034e479ab7ad38326c",
+  "git_head_note": "h2_run.py and this document are committed in the freeze commit that follows df2532d; the byte pins above, not the commit id, are what the freeze binds",
+  "runner_note": "re-pinned at 2026-12-08T05:59Z after the preflight fix (outputs are checked per arm, so A0's separate rows do not block the paid arms); the same files are what the tests run"
+ },
+ "independent_review": {
+  "file": "docs/audit/ARENA_RTR12_INDEPENDENT_REVIEW_20261208.md",
+  "sha256": "sha256:83145300075baaace5001f47764b80581a32fb836b516adde008fee5a62e1342",
+  "verdict": "APPROVE-WITH-NOTES",
+  "caveat": "SELF-REVIEW: the reviewer applied the three fixes in the same session; a post-hoc independent review of commit df2532d is recommended before this code runs a second holdout"
+ },
+ "custodian": {
+  "role": "a separate agent with no implementation context; it might be this file's reader. The implementer and the reviewer do not seal and do not open.",
+  "order": [
+   "seal (once): gold_sha256 = 34cb15b4..., manifest_sha256 = 48202887...",
+   "freeze (this document, frozen_at 06:41Z)",
+   "run (after this freeze)",
+   "request_open (lead) with the five sha preconditions + arm_raw_manifests of every arm that ran, each created_at > frozen_at",
+   "open + score: custody_run.py, one command, aggregates only",
+   "close: scorer_output_sha256 and log_last_sha recorded"
+  ],
+  "gold_access": "the gold file is hashed at seal time and never parsed by any track B process; the only parse is custody_run.py in the custodian's hands"
+ },
+ "prerequisites": {
+  "satisfied": [
+   "A0 pinned and run on dev2 (raw, unscored)",
+   "H2 degraded copies built with the seed declared before the build, receipt + 450 manifest",
+   "dev2 field-level exactness retained per arm (rebuilt)",
+   "policy set frozen on dev2 with parameters and hashes",
+   "RTR-12 runner written and reviewed (self-review, see the caveat)",
+   "custodian named and the access log initialised at seal",
+   "custody_run.py and the scorer bundle written and pinned",
+   "L8 criterion declared",
+   "schema pin decided",
+   "450-vs-225 manifest rule declared"
+  ],
+  "open": [
+   "hosted account credits (console only)",
+   "the disk line item (console only)",
+   "arm H3's absence means H1's 'API-only' is Mistral + Gemini only",
+   "A0's production definition (D14)",
+   "a genuinely independent review of df2532d",
+   "the Foundation gate's acceptance of 4 receipts for two strata (RTR-17)"
+  ]
+ },
+ "not_decided_here": [
+  "any publication: Mistral section 6.1(b) is unresolved; every receipt stays private and no number goes to docs/evidence or a claims pack",
+  "whether arm H4/H5 are ever bought",
+  "any second holdout; a changed policy needs one"
+ ]
+}

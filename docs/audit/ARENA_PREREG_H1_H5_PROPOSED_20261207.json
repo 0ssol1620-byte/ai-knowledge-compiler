@@ -1,0 +1,116 @@
+{
+  "id": "ARENA-SC1-PREREG-H1H5-PROPOSED-20261207",
+  "status": "PROPOSED_NOT_FROZEN",
+  "proposed_by": "WO-RTR-11b implementer (Core lane core-rtr11); the implementer does not freeze",
+  "to_be_frozen_by": "the lead together with an independent reviewer (a separate agent with no implementation context)",
+  "frozen_at": null,
+  "frozen_by": null,
+  "calibrated": false,
+  "calibration_note": "CalibrationTable.calibrated stays False. Every number below is a proposal, not a measured or calibrated threshold.",
+  "freeze_rule": "preregistration.sha256 in the benchmark receipt is the sha256 of the exact bytes of this file at the commit the lead freezes (with frozen_at and frozen_by filled in). Any later edit is a NEW preregistration id. frozen_at must precede every H2 arm receipt and every raw H2 output (custodian precondition FREEZE_NOT_BEFORE_RUN).",
+  "scope": "SEC EDGAR raster pages only: English, born-digital HTML prints; stratum H is synthetic degradation (scan_poor), not real scans. 225 source pages per stratum (RTR-9 H2). Not covered: real scans, Korean, charts, handwriting, non-SEC layouts, born-digital pages with native text. Nothing concluded here holds outside this scope.",
+  "strata": "R and H are reported and decided separately. They are never pooled, averaged or weighted into one number.",
+  "naming_note": "H1 to H5 below are HYPOTHESES. The plan's optional arms H3 (Anthropic API), H4 (Haiku) and H5 (Opus ceiling) are ARMS and are called 'arm H3' etc. A spend decision on those arms is the founder's and is not made here.",
+  "metrics": {
+    "yield": "exactly read gold critical fields / ALL gold critical fields of the stratum; a page with a failure class counts all its fields wrong",
+    "false_accept_field_rate": "NOT the S4 recipe's false-accept rate. (gold fields on pages with no failure class that are not exactly read) / (gold fields on those pages). Denominators differ by arm and are always printed as k/n.",
+    "false_accept_policy": "S4 recipe definition, computed only for an escalation or hold policy replayed offline: (accepted fields not exactly read) / (accepted fields), held fields counted, never accepted.",
+    "trusted_page": "a page with no failure class and every gold critical field exact. An oracle count that needs gold; it is not a page a system can vouch for at run time.",
+    "cost_per_trusted_page": "total cost of the arm or policy over ALL page-runs, failed pages and every read the policy needs, divided by trusted pages. Billed if available, else derived lower bound, else list price; the basis is stated per row and never mixed. Unpriced arms have none.",
+    "failures": "operational (pod lost, HTTP 5xx, timeout, transport) and semantic (empty, malformed, provider refusal such as RECITATION, wrong value) are separate buckets with their own denominators. A refusal is a semantic failure, is never retried and never leaves a denominator."
+  },
+  "statistics": {
+    "interval": "95 percent, page-clustered paired bootstrap on field and trusted-page statistics (resample pages, B = 2000, fixed seed); exact McNemar on page-level all-exact; Wilson intervals on single rates are labelled optimistic because fields cluster in pages",
+    "non_inferiority_rule": "A is non-inferior to B at margin m when the lower 95 percent bound of (A minus B) exceeds minus m",
+    "superiority_rule": "A is better than B when the lower 95 percent bound of (A minus B) exceeds 0",
+    "ratio_rule": "a cost ratio is decided on the upper 95 percent bound of the paired bootstrap ratio",
+    "underpowered_rule": "a comparison whose margin is below (z_alpha + z_beta) x projected SE (one-sided 0.025, power 0.80, true difference 0) is declared UNDERPOWERED in the frozen document, before H2 opens, and is reported as descriptive with its interval; it is never reported as supported or not supported",
+    "power_statement": "computed from the RTR-10 dev2 matrix in a private receipt (freeze-20261207/POWER_STATEMENT.json); its numbers are not in this committed file"
+  },
+  "policy_set_frozen_on_dev2": {
+    "policies": [
+      "each single reader alone",
+      "S4 recipe: C3 mineru_vlm with peer C7 ovisocr3, hold on disagreement",
+      "API peer: two API readers, hold on disagreement",
+      "per-class routing",
+      "expected-verified-cost routing"
+    ],
+    "rule": "every policy, prompt, normaliser and threshold is frozen on dev2 and hashed before any H2 output exists, then run once on H2. A policy changed after seeing H2 labels is a new policy version and needs a new holdout.",
+    "execution": "every arm reads every page unconditionally and in parallel; policies are replayed offline on the stored matrix (so the conditional-second-reader shape is never executed)"
+  },
+  "hypotheses": [
+    {
+      "id": "H1",
+      "statement": "API-only matches or beats the hybrid on trusted output, cost per trusted page and operational simplicity.",
+      "strata": "R and H separately, never pooled",
+      "primary_metrics": ["yield", "false_accept (field rate for single readers, S4 definition for policies)", "cost_per_trusted_page"],
+      "margin_status": "UNCALIBRATED_PROPOSAL",
+      "margins": {
+        "yield_non_inferiority_absolute": 0.03,
+        "false_accept_non_inferiority_absolute": 0.03,
+        "cost_per_trusted_ratio_upper_bound_max": 1.2
+      },
+      "decision_rule": "supported only if, in BOTH strata, the best API-only policy is non-inferior on yield and on false-accept at the margins and the upper 95 percent bound of its cost-per-trusted ratio to the best hybrid policy is at most the ratio margin. If the API arms win cost but not false-accept: inconclusive, not supported. Operational simplicity is a table (services, credentials, cold start, pods created, operational-failure rate, pins that can drift), not a score and not a margin.",
+      "if_supported": "an ADR proposes the architecture change; no code"
+    },
+    {
+      "id": "H2",
+      "statement": "The hybrid beats API-only on the degraded stratum H at a lower cost per trusted page than the cheapest API policy that matches its false-accept.",
+      "strata": "R and H separately, never pooled",
+      "primary_metrics": ["yield on H", "cost_per_trusted_page on H"],
+      "margin_status": "UNCALIBRATED_PROPOSAL",
+      "margins": {
+        "yield_superiority_lower_bound_above": 0.0,
+        "matched_false_accept_tolerance_absolute": 0.03
+      },
+      "decision_rule": "supported only if the lower 95 percent bound of (best hybrid minus best API-only) yield on H is above 0 AND its cost per trusted page is below the cheapest API-only policy whose false-accept is within the tolerance of the hybrid's. Both directions are reported; a result in the other direction is reported as such."
+    },
+    {
+      "id": "H3",
+      "statement": "Routing does not beat the best single arm.",
+      "strata": "R and H separately, never pooled",
+      "primary_metrics": ["cost_per_trusted_page at equal false-accept"],
+      "margin_status": "UNCALIBRATED_PROPOSAL",
+      "margins": {
+        "gain_in_cost_per_trusted_page_relative": 0.15,
+        "false_accept_non_inferiority_absolute": 0.03
+      },
+      "decision_rule": "a policy beats the best single arm only if its cost per trusted page is at least 15 percent lower, the upper 95 percent bound of the paired ratio is below 1, and its false-accept is non-inferior at the margin. H3 is 'supported' when no replayed policy does. Because policy-level power could not be computed from the RTR-10 matrix (it holds page counts, not per-field exactness), 'supported' means 'no gain detected at this resolution', never 'equivalent'.",
+      "if_supported": "the router's first activation is 'incumbent stays'; the Arena result is the finding"
+    },
+    {
+      "id": "H4",
+      "statement": "The incumbent A0 (native text plus RapidOCR) is within margin of the best arm on stratum R, so no rasterised-page reader earns its cost on R.",
+      "strata": "R only",
+      "primary_metrics": ["yield on R"],
+      "margin_status": "UNCALIBRATED_PROPOSAL",
+      "margins": { "yield_non_inferiority_absolute": 0.03 },
+      "decision_rule": "supported only if A0 is non-inferior to the best arm on yield in R at the margin.",
+      "blocked_until": "A0 is installed (RapidOCR 3.x with pinned local model files), pinned and run on dev2; it was NOT run in RTR-10 or RTR-11, so no dev2-based power can be stated for H4 yet and the margin cannot be frozen before that"
+    },
+    {
+      "id": "H5",
+      "statement": "Batch and interactive outputs are equivalent for the hosted arms.",
+      "strata": "30 pages, both ways, same prompt",
+      "primary_metrics": ["identical normalised output per page"],
+      "margin_status": "UNCALIBRATED_PROPOSAL",
+      "margins": { "identical_page_proportion_lower_bound_min": 0.9 },
+      "decision_rule": "equivalent only if the one-sided 95 percent Clopper-Pearson lower bound on the proportion of identical pages is at least 0.90, which with 30 pages requires 30 of 30. 30 pages cannot resolve anything finer than 0.10: that is stated before the run.",
+      "status_note": "no batch call was made in RTR-10 (Gemini ran synchronously; no Mistral batch rate is stated), so H5 has no data. Until it is tested, batch prices are not used in any cost table (plan rule)."
+    }
+  ],
+  "prerequisites_before_freeze": [
+    "A0 pinned and run on dev2 (needed for H4 and for A0 being in every pair set)",
+    "H2 degraded copies built: the RTR-9 H2 manifest holds 225 SOURCE pages only; stratum H needs scan_poor copies made by benchmark.screen.degrade with a seed declared BEFORE the build, a degrade receipt and a 450-document manifest hash",
+    "dev2 field-level exactness retained per arm (the RTR-11 matrix has per-page counts only), so that policies can be replayed and frozen on dev2",
+    "raw bytes of every price page saved beside the ledger (the snapshot is a summarised reading)",
+    "RTR-12 runner (sharded pods, per-shard collection file, gpu-plus-disk reservation) written and independently reviewed",
+    "custodian named; access log initialised and the sealed H2 gold hash recorded (see ARENA_CUSTODIAN_PROTOCOL_20261207.md)"
+  ],
+  "not_decided_here": [
+    "freezing this document",
+    "whether the optional arms H3, H4, H5 are bought (founder yes/no)",
+    "any publication: Mistral section 6.1(b) is unresolved, all receipts stay private, no number goes to docs/evidence or a claims pack",
+    "RunPod spend and the launcher line"
+  ]
+}
