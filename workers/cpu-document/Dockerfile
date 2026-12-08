@@ -26,10 +26,14 @@ ENV PYTHONUNBUFFERED=1 \
     XDG_CACHE_HOME=/tmp/.cache \
     AWS_EC2_METADATA_DISABLED=true
 
+# The pinned base digest predates the current bookworm-security point releases
+# (zlib1g, libzstd1, libpam-modules), so upgrade installed packages too.
 RUN groupadd --gid 10001 akc \
     && useradd --uid 10001 --gid akc --create-home --shell /usr/sbin/nologin akc \
     && install -d -o akc -g akc /app \
     && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade --yes \
+        -o Dpkg::Options::=--force-confold \
     && apt-get install --yes --no-install-recommends apt bubblewrap libpcre2-8-0 \
     && rm -rf /var/lib/apt/lists/* \
     && python -m pip uninstall --yes --root-user-action ignore pip
