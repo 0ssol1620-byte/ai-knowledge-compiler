@@ -18,7 +18,12 @@ RUN python -m pip install "uv==0.13.4" \
     && python -m uv pip check --python /build/.venv/bin/python
 
 FROM python:3.13-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72 AS runtime
+# The pinned base digest predates the current bookworm-security point releases
+# (zlib1g, libzstd1, libpam-modules), so upgrade installed packages before
+# adding the runtime tooling.
 RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade --yes \
+        -o Dpkg::Options::=--force-confold \
     && apt-get install --yes --no-install-recommends apt libpcre2-8-0 \
     && rm -rf /var/lib/apt/lists/* \
     && python -m pip uninstall --yes --root-user-action ignore pip
