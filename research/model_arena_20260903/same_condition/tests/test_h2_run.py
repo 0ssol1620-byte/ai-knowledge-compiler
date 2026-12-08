@@ -186,3 +186,33 @@ def test_the_arms_copy_is_what_custody_joins(tmp_path: Path,
     assert (dest / "sec-0000.pdf.json").is_file()  # document id, not <arm>.<doc>
     manifest = json.loads((dest / "manifest.json").read_text("utf-8"))
     assert manifest["arm"] == "ovisocr3" and manifest["created_at"].endswith("Z")
+
+
+def test_the_whole_run_writes_a_summary_with_this_runs_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hosted arms go through runner.execute (real ledger, fake provider); pods through the adapter."""
+    s = _setup(tmp_path)
+    _register_pods(s)
+    monkeypatch.setattr(h2_run.adapters, "FACTORIES", {a: _Fake for a in ARMS})
+
+    class _FakeHosted:
+        def run(self, page_id: str) -> runner.PageResult:
+            return runner.PageResult(0.0)
+
+    monkeypatch.setattr(runner, "PROVIDERS", {a: (lambda plan: _FakeHosted()) for a in ARMS})
+    code = h2_run.execute(s["run"], s["farm"], {})
+    assert code == h2_run.EXIT_OK
+    summary = json.loads((s["run"].run_dir / h2_run.SUMMARY_FILE).read_text("utf-8"))
+    assert summary["run_id"] == "test-run"
+    assert summary["page_runs_per_arm"] == s["docs"]
+    assert set(summary["arms"]) == set(h2_pods.farm_shards(s["farm"])) | {"mistral_ocr_4"}
+    assert all(v == "COMPLETED" for v in summary["arms"].values())
+    assert summary["committed_usd"] == pytest.approx(9.279849)
+    assert summary["open_reservations"] and all(
+        r.startswith("pod:") for r in summary["open_reservations"]
+    )
+    assert summary["custody_arms"]["mineru_vlm"]["pages"] == s["docs"]
+    due = h2_pods.teardown_due(s["run"].run_dir, s["farm"],
+                               h2_pods.read_pods(s["run"].pods_cfg.pods), T0, "test-run")  # fmt: skip
+    assert set(due.values()) == {"RUN_SUMMARY_PRESENT"}
