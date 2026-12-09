@@ -2,7 +2,12 @@
 ARG MODEL_REVISION=1111111111111111111111111111111111111111
 
 FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df AS local
+# The pinned base digest predates the current bookworm-security point releases
+# (zlib1g CVE-2026-85091, libzstd1 CVE-2026-124851, libpam-modules
+# CVE-2025-6020), so upgrade installed packages too.
 RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade --yes \
+        -o Dpkg::Options::=--force-confold \
     && apt-get install --yes --no-install-recommends apt libpcre2-8-0 \
     && rm -rf /var/lib/apt/lists/*
 ARG MODEL_REVISION
