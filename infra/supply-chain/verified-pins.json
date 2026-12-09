@@ -7,7 +7,7 @@
   },
   "container_images": {
     "grafana/k6:0.57.0": "sha256:70af91f86cd8e142e0544a4edaf79835a80033f71974b92edd5ac36fd4442a7b",
-    "gcr.io/distroless/nodejs24-debian13:nonroot": "sha256:205ca5a5517c7c6177471aa27774daa918e87e291796688877eded3b01e3f8b6",
+    "gcr.io/distroless/nodejs24-debian13:nonroot": "sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe",
     "node:24.18.0-bookworm-slim": "sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d",
     "nvidia/cuda:12.9.1-cudnn-runtime-ubuntu24.04": "sha256:d02c4310b6d57ca0b16cd80298bdb33a74187baafe2eccd8a6a16180ddc90802",
     "pgvector/pgvector:pg17": "sha256:7d0a41464797aeb9862dfdc0bbf1526b82cfd324cdd8036df19e3545f4a9ccb8",
