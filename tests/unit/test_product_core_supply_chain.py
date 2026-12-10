@@ -9,6 +9,7 @@ shape; this file is the regression that keeps it from being dropped again.
 
 from __future__ import annotations
 
+import json
 import random
 from typing import Any
 
@@ -231,7 +232,7 @@ def test_common_nouns_negation_hedging_and_technologies_make_no_edge() -> None:
 
     assert {claim.text for claim in result.claims} >= {sentences[0], sentences[1], sentences[4]}
     assert _edges(result) == set()
-    assert result.supply_review_reasons == ()
+    assert result.supply_coverage == {}
 
 
 def test_data_regulators_and_legal_references_are_not_suppliers() -> None:
@@ -287,7 +288,10 @@ def test_a_document_that_does_not_say_who_we_are_gets_no_edge_and_says_so() -> N
 
     assert [claim.text for claim in result.claims] == [MEMORY]  # still a claim
     assert _edges(result) == set()
-    assert result.supply_review_reasons == ("SUPPLY_PUBLISHER_UNRESOLVED:unknown-doc:sentences=1",)
+    assert result.supply_coverage == {
+        "publisherUnresolved": [{"sourceId": "unknown-doc", "sentences": 1}]
+    }
+    assert result.profile_record()["supplyChain"] == result.supply_coverage
 
 
 def test_two_different_publishers_in_one_document_are_ambiguous_and_make_no_edge() -> None:
@@ -300,7 +304,9 @@ def test_two_different_publishers_in_one_document_are_ambiguous_and_make_no_edge
     )
 
     assert _edges(result) == set()
-    assert result.supply_review_reasons == ("SUPPLY_PUBLISHER_UNRESOLVED:nvda-10k:sentences=1",)
+    assert result.supply_coverage == {
+        "publisherUnresolved": [{"sourceId": "nvda-10k", "sentences": 1}]
+    }
 
 
 def test_legal_form_abbreviations_do_not_split_a_sentence_but_a_real_sentence_end_does() -> None:
@@ -317,7 +323,7 @@ def test_the_same_input_gives_the_same_relations() -> None:
     second = compile_semantics(tuple(_nvidia()))
 
     assert [r.as_record() for r in first.relations] == [r.as_record() for r in second.relations]
-    assert first.supply_review_reasons == second.supply_review_reasons
+    assert first.supply_coverage == second.supply_coverage
     assert [e.as_record() for e in first.entities] == [e.as_record() for e in second.entities]
 
 
@@ -332,9 +338,9 @@ def test_a_page_with_more_edges_than_the_bound_keeps_the_first_and_names_the_res
     )
 
     assert len(_edges(result)) == MAX_SUPPLY_RELATIONS_PER_PAGE == 8
-    assert result.supply_review_reasons == (
-        "SUPPLY_RELATION_CAP_EXCEEDED:page:nvda-10k#3:kept=8:dropped=4",
-    )
+    assert result.supply_coverage == {
+        "capExceeded": [{"scope": "page", "id": "nvda-10k#3", "kept": 8, "dropped": 4}]
+    }
     # The claim and the entities it names stay; only the surplus edges are withheld.
     assert len(result.claims) == 1
     assert len(result.claims[0].entity_ids) == 13
@@ -354,9 +360,9 @@ def test_a_document_with_more_edges_than_the_bound_is_capped_across_pages() -> N
     result = compile_semantics((_source(0, DEFINITION), _source(1, REGISTRANT), *pages))
 
     assert len(_edges(result)) == MAX_SUPPLY_RELATIONS_PER_SOURCE == 64
-    assert result.supply_review_reasons == (
-        "SUPPLY_RELATION_CAP_EXCEEDED:source:nvda-10k:kept=64:dropped=8",
-    )
+    assert result.supply_coverage == {
+        "capExceeded": [{"scope": "source", "id": "nvda-10k", "kept": 64, "dropped": 8}]
+    }
 
 
 COMPILER = ProductCoreCompiler(core_release_digest=RELEASE)
@@ -407,7 +413,10 @@ def test_the_edge_set_is_part_of_the_world_digest() -> None:
     rng = random.Random(3)
     document = _document(rng, 1, 0, sentences=NVIDIA_REGIONS)
     without = _document(
-        rng, 1, 0, sentences=(REGISTRANT, DEFINITION, MEMORY.replace("purchase", "see"))
+        rng,
+        1,
+        0,
+        sentences=(REGISTRANT, DEFINITION, MEMORY.replace("We purchase", "We may purchase")),
     )
 
     with_edges = _wire(document)["receipt"]["outputSha256"]
@@ -430,3 +439,92 @@ def test_reduce_of_parts_equals_one_compile_of_the_corpus_including_supply_edges
         item for item in world["canonicalKnowledgeModel"]["objects"] if item["kind"] == "relation"
     ]
     assert sum(item["payload"]["predicate"] == "purchases_from" for item in relations) == 8
+
+
+def _reasons(*documents: ProductCoreDocument) -> list[str]:
+    return list(_wire(*documents)["candidate"]["reviewReasons"])
+
+
+def _profile(wire: dict[str, Any]) -> dict[str, Any]:
+    files = {item["path"]: item["content"] for item in wire["candidate"]["package"]["files"]}
+    profile: dict[str, Any] = json.loads(files["semantics/profile.json"])
+    return profile
+
+
+def test_coverage_notes_never_make_a_candidate_review_required() -> None:
+    # The consumer blocks activation on any review reason a person cannot resolve, so a
+    # coverage note must not be one; it is recorded in the profile instead. The fixture compile
+    # has reasons of its own; each control is the same document hedged ("may") so it reads no edge,
+    # so the notes must add nothing to its reasons, lifecycle or status.
+    def doc(*sentences: str) -> ProductCoreDocument:
+        return _document(random.Random(7), 3, 0, sentences=sentences)
+
+    vendors = ", ".join(f"Vendor{chr(65 + n)} Inc." for n in range(12))
+    cases = (
+        ("publisherUnresolved", (MEMORY,), (MEMORY.replace("We purchase", "We may purchase"),)),
+        (
+            "capExceeded",
+            (REGISTRANT, DEFINITION, f"We purchase memory from {vendors}."),
+            (REGISTRANT, DEFINITION, f"We may purchase memory from {vendors}."),
+        ),
+    )
+    for note, sentences, control in cases:
+        wire, baseline = _wire(doc(*sentences)), _wire(doc(*control))
+        assert note in _profile(wire)["supplyChain"]
+        assert "supplyChain" not in _profile(baseline)
+        assert not any(r.startswith("SUPPLY_") for r in wire["candidate"]["reviewReasons"])
+        assert wire["candidate"]["reviewReasons"] == baseline["candidate"]["reviewReasons"]
+        assert wire["candidate"]["lifecycle"] == baseline["candidate"]["lifecycle"]
+        assert wire["status"] == baseline["status"]
+    # The cap still limits the edges: 8 kept, 4 withheld.
+    capped = _wire(doc(*cases[1][1]))
+    edges = [
+        item
+        for item in capped["candidate"]["canonicalKnowledgeModel"]["objects"]
+        if item["kind"] == "relation" and item["payload"]["predicate"] == "purchases_from"
+    ]
+    assert len(edges) == MAX_SUPPLY_RELATIONS_PER_PAGE
+    assert _profile(capped)["supplyChain"]["capExceeded"][0]["dropped"] == 4
+
+
+def test_a_corpus_without_supply_notes_has_no_supply_block_in_its_profile() -> None:
+    rng = random.Random(8)
+    wire = _wire(_document(rng, 4, 0, sentences=NVIDIA_REGIONS))
+    assert "supplyChain" not in _profile(wire)
+
+
+def test_other_review_reasons_still_gate_alongside_supply_notes() -> None:
+    rng = random.Random(9)
+    document = _document(
+        rng,
+        5,
+        0,
+        sentences=(MEMORY, "Revenue was 10 million in 2024.", "Revenue was 12 million in 2024."),
+    )
+    wire = _wire(document)
+    reasons = wire["candidate"]["reviewReasons"]
+    assert any(reason.startswith("CONTRADICTION_CANDIDATE:") for reason in reasons)
+    assert not any(reason.startswith("SUPPLY_") for reason in reasons)
+    assert wire["candidate"]["lifecycle"] == "review_required"
+    assert wire["status"] == "review_required"
+    assert "publisherUnresolved" in _profile(wire)["supplyChain"]
+
+
+def test_reduce_unions_supply_coverage_and_matches_one_compile() -> None:
+    rng = random.Random(10)
+    vendors = ", ".join(f"Vendor{chr(65 + n)} Inc." for n in range(12))
+    documents = [
+        _document(rng, 6, 0, sentences=(MEMORY,)),
+        _document(
+            rng, 6, 1, sentences=(REGISTRANT, DEFINITION, f"We purchase memory from {vendors}.")
+        ),
+    ]
+    whole = whole_form_of(COMPILER, "supply-cov", documents)
+    parts = compile_parts(COMPILER, documents, [[0], [1]], corpus_id="supply-cov-corpus")
+    world, _ = corpus_reduce(parts)
+
+    assert compare_forms(whole, canonical_form_of_corpus_world(world))["equal"] is True
+    assert not any(reason.startswith("SUPPLY_") for reason in world["reviewReasons"])
+    coverage = world["semanticProfile"]["supplyChain"]
+    assert [row["sentences"] for row in coverage["publisherUnresolved"]] == [1]
+    assert [row["dropped"] for row in coverage["capExceeded"]] == [4]

@@ -28,8 +28,11 @@ Bounds (`supply_chain.MAX_SUPPLY_RELATIONS_PER_PAGE = 8`, `MAX_SUPPLY_RELATIONS_
 one document adds at most 64 × 8.4 KB = 538 KB. `OUTPUT_BUDGET_BYTES` is 192 MiB
 (201,326,592 B), so the bound is reached for the whole budget only by 374 documents that each
 hit it. Such an output is refused by name by `CoreOutputTooLargeError`; it is never truncated.
-Past a bound the later edges are withheld and `SUPPLY_RELATION_CAP_EXCEEDED:<scope>:<id>:kept=:dropped=`
-is added to the candidate's review reasons (per-document, so `corpus_reduce` unions it).
+Past a bound the later edges are withheld and `supplyChain.capExceeded` (`scope`, `id`, `kept`,
+`dropped`) in `semantics/profile.json` records it. It is not a review reason (a person cannot
+resolve it and the consumer blocks activation on any unknown reason); it is per-document, so
+`corpus_reduce` unions it. A source with a supply sentence but no resolvable publisher is counted
+under `supplyChain.publisherUnresolved` (`sourceId`, `sentences`).
 
 ## 2. Claim growth from the wider English predicate list
 

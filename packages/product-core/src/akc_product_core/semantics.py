@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from .supply_chain import (
@@ -677,10 +677,13 @@ class SemanticCompilation:
     contradictions: tuple[ContradictionCandidate, ...]
     retrieval_profile: dict[str, object]
     contradiction_overflow: tuple[ContradictionGroupOverflow, ...] = ()
-    supply_review_reasons: tuple[str, ...] = ()
+    # Coverage notes for the supply-chain edges (unresolved publisher, bound hit). Informational:
+    # nothing here is a review reason, because a person cannot resolve it and the consumer blocks
+    # activation on any reason it does not know. Empty when there is nothing to report.
+    supply_coverage: dict[str, object] = field(default_factory=dict)
 
     def profile_record(self) -> dict[str, object]:
-        return {
+        record: dict[str, object] = {
             "schemaVersion": "tavonel.semantic_profile.v1",
             "domain": self.domain,
             "objectTypes": list(self.object_types),
@@ -692,6 +695,9 @@ class SemanticCompilation:
             "contradictionCandidateCount": len(self.contradictions),
             "retrieval": self.retrieval_profile,
         }
+        if self.supply_coverage:
+            record["supplyChain"] = self.supply_coverage
+        return record
 
 
 def _domain(sources: tuple[SemanticSource, ...]) -> str:
@@ -834,11 +840,12 @@ def _supply_relations(
     publishers: dict[str, Publisher | None],
     resolver: EntityResolver | None,
     unresolved: Counter[str],
-) -> tuple[tuple[SemanticRelation, ...], tuple[str, ...]]:
+) -> tuple[tuple[SemanticRelation, ...], dict[str, object]]:
     """`supplies` / `purchases_from` edges in claim order, within the per-page/source bounds.
 
-    Past a bound the later edges are not emitted and a review reason says where and how many,
-    so nothing is dropped silently. Every edge names the claim it was read in and its evidence.
+    Past a bound the later edges are not emitted and the coverage record says where and how
+    many, so nothing is dropped silently. Every edge names the claim it was read in and its
+    evidence.
     """
     relations: list[SemanticRelation] = []
     kept_on_page: Counter[tuple[str, int]] = Counter()
@@ -888,21 +895,28 @@ def _supply_relations(
                 kept_on_page[page_key] += 1
                 kept_in_source[source_id] += 1
                 relations.append(found[relation_id])
-    reasons = [
-        f"SUPPLY_PUBLISHER_UNRESOLVED:{source_id}:sentences={count}"
-        for source_id, count in unresolved.items()
-    ]
-    reasons.extend(
-        f"SUPPLY_RELATION_CAP_EXCEEDED:page:{source_id}#{page}:"
-        f"kept={kept_on_page[(source_id, page)]}:dropped={count}"
+    coverage: dict[str, object] = {}
+    if unresolved:
+        coverage["publisherUnresolved"] = [
+            {"sourceId": source_id, "sentences": count}
+            for source_id, count in sorted(unresolved.items())
+        ]
+    capped = [
+        {
+            "scope": "page",
+            "id": f"{source_id}#{page}",
+            "kept": kept_on_page[(source_id, page)],
+            "dropped": count,
+        }
         for (source_id, page), count in dropped_on_page.items()
-    )
-    reasons.extend(
-        f"SUPPLY_RELATION_CAP_EXCEEDED:source:{source_id}:"
-        f"kept={kept_in_source[source_id]}:dropped={count}"
+    ]
+    capped.extend(
+        {"scope": "source", "id": source_id, "kept": kept_in_source[source_id], "dropped": count}
         for source_id, count in dropped_in_source.items()
     )
-    return tuple(relations), tuple(sorted(reasons))
+    if capped:
+        coverage["capExceeded"] = sorted(capped, key=lambda row: (row["scope"], str(row["id"])))
+    return tuple(relations), coverage
 
 
 @dataclass(slots=True)
@@ -1043,9 +1057,8 @@ def compile_semantics(sources: tuple[SemanticSource, ...]) -> SemanticCompilatio
         for claim in claims
         for entity_id in claim.entity_ids
     )
-    supply_relations, supply_reasons = _supply_relations(pending, publishers, resolver, unresolved)
+    supply_relations, supply_coverage = _supply_relations(pending, publishers, resolver, unresolved)
     relations = (*mention_relations, *supply_relations)
-    supply_review_reasons = supply_reasons
     domain = _domain(sources)
     contradictions, contradiction_overflow = contradiction_candidates(claims)
     return SemanticCompilation(
@@ -1065,7 +1078,7 @@ def compile_semantics(sources: tuple[SemanticSource, ...]) -> SemanticCompilatio
             languages=languages,
         ),
         contradiction_overflow=contradiction_overflow,
-        supply_review_reasons=supply_review_reasons,
+        supply_coverage=supply_coverage,
     )
 
 

@@ -412,7 +412,6 @@ class ProductCoreCompiler:
             f"CONTRADICTION_CANDIDATE:{item.contradiction_id}" for item in semantics.contradictions
         )
         review_reasons.extend(item.review_reason() for item in semantics.contradiction_overflow)
-        review_reasons.extend(semantics.supply_review_reasons)
         knowledge_model = self._knowledge_model(
             request,
             canonical_documents,

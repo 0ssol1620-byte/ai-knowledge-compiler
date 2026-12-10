@@ -43,8 +43,8 @@ Rules that bind every edge:
   resolved from the document itself: a first-person definition
   (`NVIDIA Corporation ("NVIDIA", "we", "us", "our")`) or the cover-page registrant name.
   Candidates that cannot be the same organization make the publisher ambiguous. No publisher → no
-  edge; the sentence stays a claim and `SUPPLY_PUBLISHER_UNRESOLVED:<source>:sentences=<n>` is a
-  review reason.
+  edge; the sentence stays a claim and the source is counted under
+  `semantics/profile.json` → `supplyChain.publisherUnresolved` (`sourceId`, `sentences`).
 - **Explicit only** (`authority: source_explicit`). The inverse edge is not derived. A negated,
   hedged (`may`), reported or normative sentence yields nothing. Third-party subjects ("Samsung
   supplies TSMC") are not read.
@@ -55,7 +55,14 @@ Rules that bind every edge:
   and `publisherEvidenceId` (the text that established who "we" is); its `sourceRefs` cover both
   readings. No evidence, no edge.
 - **Bounded.** At most 8 edges per page and 64 per document; past that the later edges are
-  withheld and `SUPPLY_RELATION_CAP_EXCEEDED:<scope>:<id>:kept=:dropped=` is a review reason.
+  withheld and `supplyChain.capExceeded` (`scope` page|source, `id`, `kept`, `dropped`) says where
+  and how many.
+- **Coverage is not a review reason.** Both notes above are informational. A person cannot resolve
+  them, and the consumer treats any review reason outside the contradiction family as a permanent
+  block on activation; making them review reasons would re-create "a World that can never be
+  activated". They live in the profile, which `corpus_reduce` unions per document. The block is
+  present only when there is something to report, so a World without notes is byte-identical to
+  before. Limit: a fact that lost its edge does not appear in a review queue by itself.
 - **Deterministic.** No network, model, clock or randomness on the compile path.
 
 ### Entity normalization

@@ -15,7 +15,8 @@ Rules (PROGRAM-2026-11-04 §4.B, B3):
 3. Contradiction candidates, the semantic profile, the architecture plan, ontology terms and
    the collection root are recomputed over the union, so nothing across a part seam is lost.
 4. Review reasons: per-document and validation reasons are a union; the rest is recomputed.
-   A reason the reduce does not know refuses rather than being dropped.
+   A reason the reduce does not know refuses rather than being dropped. Supply-chain coverage
+   (profile `supplyChain`) is not a review reason; it is per-document and unioned from the parts.
 5. The output is a candidate. Nothing here promotes it; a person activates a World.
 
 Every refusal is a `CorpusReduceError` with a stable code. There is no partial result.
@@ -70,9 +71,6 @@ _PER_DOCUMENT_REASONS = (
     "REGION_CITATION_UNAVAILABLE:",
     "AUTHORITY_UNCLASSIFIED:",
     "IDENTITY_AMBIGUOUS:",
-    # Supply-chain relations are bounded and resolved per document (supply_chain.py).
-    "SUPPLY_PUBLISHER_UNRESOLVED:",
-    "SUPPLY_RELATION_CAP_EXCEEDED:",
 )
 _VALIDATION_REASONS = frozenset(VALIDATION_CHECK_REVIEW_REASON.values())
 # Recomputed over the union of part claims, never copied from a part.
@@ -307,6 +305,29 @@ def _union(
         )
 
 
+def _union_supply_coverage(
+    parts: Sequence[tuple[int, Mapping[str, Any]]],
+) -> dict[str, object]:
+    """Union of the parts' `supplyChain` coverage; rows are per document (or page of one)."""
+    held: dict[str, dict[tuple[str, str], tuple[int, dict[str, Any]]]] = {}
+    for part_index, coverage in parts:
+        for kind, rows in coverage.items():
+            for row in rows:
+                key = (str(row.get("scope", "")), str(row.get("id", row.get("sourceId"))))
+                seen = held.setdefault(kind, {}).get(key)
+                if seen is None:
+                    held[kind][key] = (part_index, dict(row))
+                elif seen[1] != row:
+                    raise CorpusReduceError(
+                        "REDUCE_ID_COLLISION",
+                        f"supply coverage {key[1]} differs between part {seen[0]} and "
+                        f"part {part_index}",
+                    )
+    return {
+        kind: [row for _, (_, row) in sorted(rows.items())] for kind, rows in sorted(held.items())
+    }
+
+
 def _claim(payload: Mapping[str, Any]) -> SemanticClaim:
     return SemanticClaim(
         claim_id=payload["claimId"],
@@ -371,6 +392,7 @@ def corpus_reduce(parts: Sequence[ReducePart]) -> tuple[dict[str, Any], dict[str
     object_owner: dict[str, int] = {}
     entity_records: dict[tuple[int, str], Mapping[str, Any]] = {}
     reasons: set[str] = set()
+    supply_coverage_parts: list[tuple[int, Mapping[str, Any]]] = []
     part_rows: list[dict[str, Any]] = []
 
     for part in ordered:
@@ -417,6 +439,14 @@ def corpus_reduce(parts: Sequence[ReducePart]) -> tuple[dict[str, Any], dict[str
                 raise CorpusReduceError(
                     "REDUCE_OBJECT_KIND_UNKNOWN", f"part {part.part_index}: kind {kind!r}"
                 )
+        profile_file = next(
+            item["content"]
+            for item in candidate["package"]["files"]
+            if item["path"] == "semantics/profile.json"
+        )
+        coverage = json.loads(profile_file).get("supplyChain")
+        if coverage:
+            supply_coverage_parts.append((part.part_index, coverage))
         for reason in candidate.get("reviewReasons", ()):
             if reason.startswith(_PER_DOCUMENT_REASONS) or reason in _VALIDATION_REASONS:
                 reasons.add(reason)
@@ -584,6 +614,7 @@ def corpus_reduce(parts: Sequence[ReducePart]) -> tuple[dict[str, Any], dict[str
             claims=semantic_claims, entities=tuple(entities), languages=languages
         ),
         contradiction_overflow=contradiction_overflow,
+        supply_coverage=_union_supply_coverage(supply_coverage_parts),
     )
     architecture = plan_architecture(
         ArchitectureProfile(
