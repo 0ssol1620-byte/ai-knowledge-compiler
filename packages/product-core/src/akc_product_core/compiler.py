@@ -391,6 +391,7 @@ class ProductCoreCompiler:
                     evidence_id=unit.evidence_id,
                     text=unit.text,
                     authority=unit.authority or "unclassified",
+                    page_number1=unit.page_number1,
                 )
                 for unit in current_units
             )
@@ -956,13 +957,21 @@ class ProductCoreCompiler:
             )
 
         for relation in semantics.relations:
+            relation_refs = refs_by_evidence[relation.evidence_id]
+            if (
+                relation.publisher_evidence_id
+                and relation.publisher_evidence_id != relation.evidence_id
+            ):
+                # An entity-to-entity edge rests on two readings: the sentence, and the text
+                # that established who "we" is.
+                relation_refs = (*relation_refs, *refs_by_evidence[relation.publisher_evidence_id])
             objects.append(
                 build_knowledge_object(
                     stable_id=relation.relation_id,
                     tenant_id=request.tenant_id,
                     collection_id=request.collection_id,
                     kind=KnowledgeObjectKind.RELATION,
-                    source_refs=refs_by_evidence[relation.evidence_id],
+                    source_refs=relation_refs,
                     origin=KnowledgeOrigin.RULE_DERIVED,
                     verification_state=KnowledgeVerificationState.VERIFIED_WITH_WARNING,
                     created_by_activity=activity,

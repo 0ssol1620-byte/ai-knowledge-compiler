@@ -15,7 +15,8 @@ Rules (PROGRAM-2026-11-04 §4.B, B3):
 3. Contradiction candidates, the semantic profile, the architecture plan, ontology terms and
    the collection root are recomputed over the union, so nothing across a part seam is lost.
 4. Review reasons: per-document and validation reasons are a union; the rest is recomputed.
-   A reason the reduce does not know refuses rather than being dropped.
+   A reason the reduce does not know refuses rather than being dropped. Supply-chain coverage
+   (profile `supplyChain`) is not a review reason; it is per-document and unioned from the parts.
 5. The output is a candidate. Nothing here promotes it; a person activates a World.
 
 Every refusal is a `CorpusReduceError` with a stable code. There is no partial result.
@@ -304,6 +305,29 @@ def _union(
         )
 
 
+def _union_supply_coverage(
+    parts: Sequence[tuple[int, Mapping[str, Any]]],
+) -> dict[str, object]:
+    """Union of the parts' `supplyChain` coverage; rows are per document (or page of one)."""
+    held: dict[str, dict[tuple[str, str], tuple[int, dict[str, Any]]]] = {}
+    for part_index, coverage in parts:
+        for kind, rows in coverage.items():
+            for row in rows:
+                key = (str(row.get("scope", "")), str(row.get("id", row.get("sourceId"))))
+                seen = held.setdefault(kind, {}).get(key)
+                if seen is None:
+                    held[kind][key] = (part_index, dict(row))
+                elif seen[1] != row:
+                    raise CorpusReduceError(
+                        "REDUCE_ID_COLLISION",
+                        f"supply coverage {key[1]} differs between part {seen[0]} and "
+                        f"part {part_index}",
+                    )
+    return {
+        kind: [row for _, (_, row) in sorted(rows.items())] for kind, rows in sorted(held.items())
+    }
+
+
 def _claim(payload: Mapping[str, Any]) -> SemanticClaim:
     return SemanticClaim(
         claim_id=payload["claimId"],
@@ -368,6 +392,7 @@ def corpus_reduce(parts: Sequence[ReducePart]) -> tuple[dict[str, Any], dict[str
     object_owner: dict[str, int] = {}
     entity_records: dict[tuple[int, str], Mapping[str, Any]] = {}
     reasons: set[str] = set()
+    supply_coverage_parts: list[tuple[int, Mapping[str, Any]]] = []
     part_rows: list[dict[str, Any]] = []
 
     for part in ordered:
@@ -414,6 +439,14 @@ def corpus_reduce(parts: Sequence[ReducePart]) -> tuple[dict[str, Any], dict[str
                 raise CorpusReduceError(
                     "REDUCE_OBJECT_KIND_UNKNOWN", f"part {part.part_index}: kind {kind!r}"
                 )
+        profile_file = next(
+            item["content"]
+            for item in candidate["package"]["files"]
+            if item["path"] == "semantics/profile.json"
+        )
+        coverage = json.loads(profile_file).get("supplyChain")
+        if coverage:
+            supply_coverage_parts.append((part.part_index, coverage))
         for reason in candidate.get("reviewReasons", ()):
             if reason.startswith(_PER_DOCUMENT_REASONS) or reason in _VALIDATION_REASONS:
                 reasons.add(reason)
@@ -470,6 +503,19 @@ def corpus_reduce(parts: Sequence[ReducePart]) -> tuple[dict[str, Any], dict[str
         for claim in claims
         for entity_id in claim["payload"]["entityIds"]
     ]
+    # Entity-to-entity relations (supplies / purchases_from) follow the mentions, in claim order
+    # and by relation ID within a claim: the order one compile over the whole corpus emits.
+    supply_by_claim: dict[str, list[dict[str, Any]]] = {}
+    for item in objects.values():
+        if item["kind"] == "relation" and item["payload"]["predicate"] != "mentions":
+            supply_by_claim.setdefault(item["payload"]["claimId"], []).append(item)
+    relations.extend(
+        take(supply["stableId"])
+        for claim in claims
+        for supply in sorted(
+            supply_by_claim.get(claim["stableId"], ()), key=lambda row: row["stableId"]
+        )
+    )
     if len(placed) != len(objects) or {item["stableId"] for item in placed} != set(objects):
         unplaced = sorted(set(objects) - {item["stableId"] for item in placed})
         raise CorpusReduceError(
@@ -554,9 +600,12 @@ def corpus_reduce(parts: Sequence[ReducePart]) -> tuple[dict[str, Any], dict[str
             SemanticRelation(
                 relation_id=item["payload"]["relationId"],
                 subject_id=item["payload"]["subjectId"],
-                predicate="mentions",
+                predicate=item["payload"]["predicate"],
                 object_id=item["payload"]["objectId"],
                 evidence_id=item["payload"]["evidenceId"],
+                claim_id=item["payload"].get("claimId"),
+                rule=item["payload"].get("rule"),
+                publisher_evidence_id=item["payload"].get("publisherEvidenceId"),
             )
             for item in relations
         ),
@@ -565,6 +614,7 @@ def corpus_reduce(parts: Sequence[ReducePart]) -> tuple[dict[str, Any], dict[str
             claims=semantic_claims, entities=tuple(entities), languages=languages
         ),
         contradiction_overflow=contradiction_overflow,
+        supply_coverage=_union_supply_coverage(supply_coverage_parts),
     )
     architecture = plan_architecture(
         ArchitectureProfile(
