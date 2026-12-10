@@ -30,7 +30,11 @@ _ENGLISH_PREDICATE = re.compile(
     r"\b(?:is|are|was|were|be|been|has|have|had|does|do|did|will|would|shall|"
     r"should|must|approved|published|reported|shows?|demonstrates?|requires?|"
     r"prohibits?|contains?|uses?|achieves?|supports?|causes?|improves?|reduces?|"
-    r"increased|decreased)\b",
+    r"increased|decreased|"
+    r"utili[sz](?:e|es|ed)|rel(?:y|ies|ied)|depend(?:s|ed)?|purchas(?:e|es|ed)|"
+    r"sourc(?:e|es|ed)|suppl(?:y|ies|ied)|manufactur(?:e|es|ed)|produc(?:e|es|ed)|"
+    r"procur(?:e|es|ed)|obtain(?:s|ed)?|outsourc(?:e|es|ed)|fabricat(?:e|es|ed)|"
+    r"assembl(?:e|es|ed)|provid(?:e|es|ed)|deliver(?:s|ed)?)\b",
     re.IGNORECASE,
 )
 _CJK_PREDICATE_ENDING = re.compile(

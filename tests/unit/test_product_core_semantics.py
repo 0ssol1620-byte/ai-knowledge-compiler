@@ -161,3 +161,22 @@ def test_adaptive_retrieval_profile_is_deterministic_and_honest_about_embeddings
         "external_embedding_provider_required"
     )
     assert "multilingual_lexical" in first.retrieval_profile["materializedSignals"]
+
+
+def test_supply_chain_sentences_without_a_copula_still_become_claims_with_entities() -> None:
+    # Verbs outside the old closed list ("utilize", "rely", "purchase") silently dropped the
+    # whole sentence, so the foundry paragraph of a 10-K produced no claim, entity or relation.
+    result = compile_semantics(
+        (
+            _source(
+                "nvda-10k",
+                "We utilize foundries, such as TSMC and Samsung, to produce our wafers. "
+                "We purchase memory from vendors such as SK Hynix. "
+                "Revenue growth.",
+            ),
+        )
+    )
+
+    assert len(result.claims) == 2
+    assert {entity.canonical_name for entity in result.entities} >= {"TSMC", "SK Hynix"}
+    assert len(result.relations) >= 2
