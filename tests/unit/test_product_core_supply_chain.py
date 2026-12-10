@@ -13,6 +13,7 @@ import json
 import random
 from typing import Any
 
+import pytest
 from akc_product_core.compiler import ProductCoreCompiler
 from akc_product_core.contracts import ProductCoreDocument
 from akc_product_core.corpus_reduce import canonical_form_of_corpus_world, corpus_reduce
@@ -25,6 +26,7 @@ from akc_product_core.semantics import (
 from akc_product_core.supply_chain import (
     MAX_SUPPLY_RELATIONS_PER_PAGE,
     MAX_SUPPLY_RELATIONS_PER_SOURCE,
+    extract_supply_hits,
 )
 
 from benchmark.product_core_corpus_reduce import (
@@ -264,6 +266,53 @@ def test_a_single_word_supplier_is_read_when_the_sentence_says_what_it_supplies(
     )
 
     assert _edges(result) == {("NVIDIA Corporation", "purchases_from", "Samsung")}
+
+
+@pytest.mark.parametrize(
+    "segment",
+    ["Gaming", "Data Center", "Automotive", "Cloud", "Mobile", "Graphics"],
+)
+def test_a_business_segment_is_not_a_supplier(segment: str) -> None:
+    sentence = f"We depend on {segment} for a significant portion of our revenue."
+
+    assert extract_supply_hits(sentence) == ()
+
+
+def test_business_segments_make_no_edge_in_a_full_compile() -> None:
+    sentences = (
+        "We depend on Gaming for a significant portion of our revenue.",
+        "We rely on Data Center for growth.",
+        "We rely on Cloud for our platform.",
+    )
+    result = compile_semantics(
+        (
+            _source(0, REGISTRANT),
+            _source(1, DEFINITION),
+            *(_source(index + 2, text) for index, text in enumerate(sentences)),
+        )
+    )
+
+    assert _edges(result) == set()
+
+
+def test_a_segment_after_for_is_not_a_supplier_and_real_suppliers_still_are() -> None:
+    assert extract_supply_hits("We purchase components from our foundry partners for Gaming.") == ()
+
+    hits = extract_supply_hits("We purchase wafers from TSMC, Samsung, and SK hynix for Gaming.")
+    assert [item.form for hit in hits for item in hit.items] == ["TSMC", "Samsung", "SK"]
+
+    hits = extract_supply_hits("We rely on TSMC for our wafers.")
+    assert [(hit.predicate, [item.form for item in hit.items]) for hit in hits] == [
+        ("purchases_from", ["TSMC"])
+    ]
+
+
+def test_a_name_that_contains_a_segment_word_is_still_a_name() -> None:
+    hits = extract_supply_hits("We rely on Google Cloud for our platform.")
+
+    assert [(hit.predicate, [item.form for item in hit.items]) for hit in hits] == [
+        ("purchases_from", ["Google Cloud"])
+    ]
 
 
 def test_the_publisher_may_be_defined_as_a_company_and_its_subsidiaries() -> None:

@@ -18,6 +18,9 @@ Interpretation rules (IMPLEMENTED_NOT_PROVEN; no threshold here is calibrated):
   hedged or reported sentence (the caller filters polarity and modality).
 * A bare list after "such as" counts only behind a role noun (foundries, suppliers, customers,
   ...), so "technologies such as CoWoS" is not a supplier.
+* A business segment or market (Gaming, Data Center, Automotive, Cloud) is not an organization:
+  "We depend on Gaming for revenue" is not a purchase. A name that merely contains a segment
+  word (Google Cloud) is still a name.
 * The edge is exactly what the sentence says, in the publisher's direction. The inverse is never
   derived: nothing here is inferred.
 
@@ -65,6 +68,20 @@ _NOT_ORGANIZATIONS = frozenset(
         # legal and accounting references that follow "rely on" / "depend on"
         "section", "item", "note", "article", "rule", "regulation", "act", "code", "gaap",
         "ifrs", "sec", "congress", "law", "laws", "exhibit", "part", "table", "figure",
+    }
+)  # fmt: skip
+# Business segments and markets as filings name them ("our Gaming segment", "Data Center
+# revenue"). A run made only of these words is a market, never a counterparty, so "We depend on
+# Gaming for revenue" is not a purchase. A run with any other word survives (Google Cloud,
+# Samsung Electronics), because `_read_name` rejects only an all-segment run. Deliberately absent:
+# words that are themselves company names in this domain.
+_BUSINESS_SEGMENTS = frozenset(
+    {
+        "gaming", "cloud", "automotive", "mobile", "graphics", "compute", "networking",
+        "datacenter", "data", "center", "consumer", "enterprise", "software", "hardware",
+        "services", "service", "professional", "visualization", "workstation", "embedded",
+        "iot", "robotics", "healthcare", "financial", "retail", "energy", "media",
+        "entertainment", "education",
     }
 )  # fmt: skip
 _CAPITAL_STOPWORDS = frozenset(
@@ -199,11 +216,11 @@ def _join(tokens: Iterable[str]) -> str:
 
 
 def _not_an_organization(word: str) -> bool:
-    """An industry acronym (also as a plural: OEMs) or a place: never a counterparty alone."""
+    """An industry acronym (also as a plural: OEMs), a place or a business segment (Gaming, Data
+    Center): never a counterparty alone."""
     folded = word.casefold().rstrip(".")
-    return folded in _NOT_ORGANIZATIONS or (
-        folded.endswith("s") and folded[:-1] in _NOT_ORGANIZATIONS
-    )
+    excluded = _NOT_ORGANIZATIONS | _BUSINESS_SEGMENTS
+    return folded in excluded or (folded.endswith("s") and folded[:-1] in excluded)
 
 
 def _read_name(tokens: list[str], start: int) -> tuple[str, int] | None:
