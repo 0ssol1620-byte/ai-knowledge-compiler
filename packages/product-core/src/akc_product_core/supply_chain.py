@@ -12,7 +12,7 @@ Interpretation rules (IMPLEMENTED_NOT_PROVEN; no threshold here is calibrated):
 * The subject is always the document publisher, resolved from the document's own text (a
   definition such as `NVIDIA Corporation ("NVIDIA", "we", "our")`, or a cover-page registrant
   name). A document whose publisher cannot be established yields no edge: the sentence stays a
-  claim and the miss is named in a review reason, never guessed.
+  claim and the miss is counted in the profile (`supplyChain`), never guessed.
 * The counterparty must be a proper noun the sentence names. A common noun ("suppliers",
   "customers", "our largest customer") never becomes an edge, and neither does a negated,
   hedged or reported sentence (the caller filters polarity and modality).
@@ -41,8 +41,9 @@ SUPPLY_AUTHORITY = "source_explicit"
 # At the bounds one document adds at most 64 x 8.4 KB = 538 KB, against OUTPUT_BUDGET_BYTES of
 # 192 MiB; an output that exceeds the budget anyway is refused by name by CoreOutputTooLargeError,
 # never truncated. Both bounds are per document, so a corpus reduced from parts keeps the same
-# set. Past a bound the later edges are not emitted and a review reason names the scope and the
-# counts; the claims and entities they came from stay. IMPLEMENTED_NOT_PROVEN, uncalibrated.
+# set. Past a bound the later edges are not emitted and the profile (`supplyChain`) names the
+# scope and the counts; the claims and entities they came from stay. IMPLEMENTED_NOT_PROVEN,
+# uncalibrated.
 MAX_SUPPLY_RELATIONS_PER_PAGE = 8
 MAX_SUPPLY_RELATIONS_PER_SOURCE = 64
 
