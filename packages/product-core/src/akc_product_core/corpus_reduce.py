@@ -70,6 +70,9 @@ _PER_DOCUMENT_REASONS = (
     "REGION_CITATION_UNAVAILABLE:",
     "AUTHORITY_UNCLASSIFIED:",
     "IDENTITY_AMBIGUOUS:",
+    # Supply-chain relations are bounded and resolved per document (supply_chain.py).
+    "SUPPLY_PUBLISHER_UNRESOLVED:",
+    "SUPPLY_RELATION_CAP_EXCEEDED:",
 )
 _VALIDATION_REASONS = frozenset(VALIDATION_CHECK_REVIEW_REASON.values())
 # Recomputed over the union of part claims, never copied from a part.
@@ -470,6 +473,19 @@ def corpus_reduce(parts: Sequence[ReducePart]) -> tuple[dict[str, Any], dict[str
         for claim in claims
         for entity_id in claim["payload"]["entityIds"]
     ]
+    # Entity-to-entity relations (supplies / purchases_from) follow the mentions, in claim order
+    # and by relation ID within a claim: the order one compile over the whole corpus emits.
+    supply_by_claim: dict[str, list[dict[str, Any]]] = {}
+    for item in objects.values():
+        if item["kind"] == "relation" and item["payload"]["predicate"] != "mentions":
+            supply_by_claim.setdefault(item["payload"]["claimId"], []).append(item)
+    relations.extend(
+        take(supply["stableId"])
+        for claim in claims
+        for supply in sorted(
+            supply_by_claim.get(claim["stableId"], ()), key=lambda row: row["stableId"]
+        )
+    )
     if len(placed) != len(objects) or {item["stableId"] for item in placed} != set(objects):
         unplaced = sorted(set(objects) - {item["stableId"] for item in placed})
         raise CorpusReduceError(
@@ -554,9 +570,12 @@ def corpus_reduce(parts: Sequence[ReducePart]) -> tuple[dict[str, Any], dict[str
             SemanticRelation(
                 relation_id=item["payload"]["relationId"],
                 subject_id=item["payload"]["subjectId"],
-                predicate="mentions",
+                predicate=item["payload"]["predicate"],
                 object_id=item["payload"]["objectId"],
                 evidence_id=item["payload"]["evidenceId"],
+                claim_id=item["payload"].get("claimId"),
+                rule=item["payload"].get("rule"),
+                publisher_evidence_id=item["payload"].get("publisherEvidenceId"),
             )
             for item in relations
         ),

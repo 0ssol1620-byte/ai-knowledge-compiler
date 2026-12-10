@@ -1,7 +1,7 @@
 {
   "algorithmSha256": {
     "retrieval.py": "sha256:a5ace28941955621112bf2d62ada95aae7efc96b53bf4457dc0f1c1edb4d5404",
-    "semantics.py": "sha256:2e74ab2df0286958430ffe2ba41faa2ab656affd78bd901e51a2dc123bae3ab7"
+    "semantics.py": "sha256:61207a51b07dac2e6a66c06b178ce7a23061775ef669ea7c41465041d0b08f6c"
   },
   "baseline": {
     "name": "exact_token_overlap_v1",

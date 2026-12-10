@@ -13,6 +13,17 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Literal
 
+from .supply_chain import (
+    MAX_SUPPLY_RELATIONS_PER_PAGE,
+    MAX_SUPPLY_RELATIONS_PER_SOURCE,
+    SUPPLY_AUTHORITY,
+    EntityResolver,
+    Publisher,
+    SupplyHit,
+    extract_supply_hits,
+    resolve_publisher,
+)
+
 Language = Literal["en", "ko", "ja", "zh", "mixed", "und"]
 Polarity = Literal["positive", "negative"]
 Modality = Literal["asserted", "normative", "uncertain", "reported"]
@@ -25,16 +36,27 @@ _NUMBER = re.compile(
     r"(?<![A-Za-z])[-+]?\d+(?:[.,]\d+)*(?:\s?(?:%|원|억원|만원|달러|USD|KRW|million|billion))?",
     re.IGNORECASE,
 )
+_LEGAL_ABBREVIATION_END = re.compile(r"\b(?:Inc|Ltd|Co|Corp|LLC|L\.P|S\.A|N\.V|Bros)\.$")
 _QUESTION_END = re.compile(r"[?\uff1f]\s*$")
 _ENGLISH_PREDICATE = re.compile(
     r"\b(?:is|are|was|were|be|been|has|have|had|does|do|did|will|would|shall|"
     r"should|must|approved|published|reported|shows?|demonstrates?|requires?|"
     r"prohibits?|contains?|uses?|achieves?|supports?|causes?|improves?|reduces?|"
     r"increased|decreased|"
+    # Supply-chain and customer statements ("We utilize foundries ...", "Our customers
+    # include ..."). Only verbs that are rarely nouns: source, supply, license, ship and
+    # partner are read in the first person only (_FIRST_PERSON_PREDICATE).
     r"utili[sz](?:e|es|ed)|rel(?:y|ies|ied)|depend(?:s|ed)?|purchas(?:e|es|ed)|"
-    r"sourc(?:e|es|ed)|suppl(?:y|ies|ied)|manufactur(?:e|es|ed)|produc(?:e|es|ed)|"
-    r"procur(?:e|es|ed)|obtain(?:s|ed)?|outsourc(?:e|es|ed)|fabricat(?:e|es|ed)|"
-    r"assembl(?:e|es|ed)|provid(?:e|es|ed)|deliver(?:s|ed)?)\b",
+    r"manufactur(?:e|es|ed)|produc(?:e|es|ed)|procur(?:e|es|ed)|obtain(?:s|ed)?|"
+    r"outsourc(?:e|es|ed)|fabricat(?:e|es|ed)|assembl(?:e|es|ed)|provid(?:e|es|ed)|"
+    r"deliver(?:s|ed)?|includ(?:e|es|ed)|sell|sells|sold|distribut(?:e|es|ed)|"
+    r"collaborat(?:e|es|ed)|serv(?:e|es|ed)|accounted|accounts?\s+for)\b",
+    re.IGNORECASE,
+)
+_FIRST_PERSON_PREDICATE = re.compile(
+    r"\b(?:we|the\s+company)\b(?:\s+[A-Za-z']+){0,3}?\s+"
+    r"(?:sourc(?:e|es|ed)|suppl(?:y|ies|ied)|ship(?:s|ped)?|licen[sc](?:e|es|ed)|"
+    r"partner(?:s|ed)?|buy|buys|bought)\b",
     re.IGNORECASE,
 )
 _CJK_PREDICATE_ENDING = re.compile(
@@ -361,11 +383,44 @@ def detect_language(value: str) -> Language:
     return nonzero[0][1]  # type: ignore[return-value]
 
 
+def _split_sentences(value: str) -> list[str]:
+    """Split at sentence boundaries, but not inside `Micron Technology, Inc. and ...`.
+
+    A space-only boundary after a legal-form abbreviation (Inc. Ltd. Co. Corp.) is not a
+    sentence end when the next piece starts lowercase or with a parenthesis: that split cut a
+    10-K supplier list in half and lost every name after the first abbreviation.
+    """
+    pieces: list[tuple[str, str]] = []
+    last = 0
+    for match in _SENTENCE_BOUNDARY.finditer(value):
+        pieces.append((value[last : match.start()], match.group(0)))
+        last = match.end()
+    pieces.append((value[last:], ""))
+    parts: list[str] = []
+    current = ""
+    for index, (text, separator) in enumerate(pieces):
+        current = f"{current}{text}"
+        following = pieces[index + 1][0].lstrip() if index + 1 < len(pieces) else ""
+        if (
+            separator
+            and not separator.strip()
+            and "\n" not in separator
+            and _LEGAL_ABBREVIATION_END.search(current)
+            and following[:1]
+            and (following[0].islower() or following[0] == "(")
+        ):
+            current = f"{current} "
+            continue
+        parts.append(current)
+        current = ""
+    return parts
+
+
 def _sentences(value: str) -> tuple[str, ...]:
     rows = tuple(
         sentence
         for sentence in (
-            _normalized_space(item).strip("-•· \t") for item in _SENTENCE_BOUNDARY.split(value)
+            _normalized_space(item).strip("-•· \t") for item in _split_sentences(value)
         )
         if len(sentence) >= 3 and any(character.isalnum() for character in sentence)
     )
@@ -386,7 +441,7 @@ def _is_semantic_claim_candidate(value: str) -> bool:
         return False
     if _QUESTION_END.search(normalized):
         return False
-    if _ENGLISH_PREDICATE.search(normalized):
+    if _ENGLISH_PREDICATE.search(normalized) or _FIRST_PERSON_PREDICATE.search(normalized):
         return True
     # Unfinished OCR lines remain available as evidence-bound retrieval chunks. They
     # do not become asserted graph claims merely because they are long.
@@ -474,6 +529,7 @@ class SemanticSource:
     evidence_id: str
     text: str
     authority: str
+    page_number1: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -538,20 +594,36 @@ class SemanticClaim:
 
 @dataclass(frozen=True, slots=True)
 class SemanticRelation:
+    """An edge between two graph nodes, bound to the evidence it was read in.
+
+    `mentions` is claim -> entity. `supplies` and `purchases_from` are entity -> entity
+    (supply_chain.py): subject and object are entity IDs, `claim_id` names the sentence they
+    were read in, and `publisher_evidence_id` the evidence that established who "we" is.
+    """
+
     relation_id: str
     subject_id: str
-    predicate: Literal["mentions"]
+    predicate: Literal["mentions", "supplies", "purchases_from"]
     object_id: str
     evidence_id: str
+    claim_id: str | None = None
+    rule: str | None = None
+    publisher_evidence_id: str | None = None
 
     def as_record(self) -> dict[str, str]:
-        return {
+        record = {
             "relationId": self.relation_id,
             "subjectId": self.subject_id,
             "predicate": self.predicate,
             "objectId": self.object_id,
             "evidenceId": self.evidence_id,
         }
+        if self.predicate != "mentions":
+            record["authority"] = SUPPLY_AUTHORITY
+            record["claimId"] = self.claim_id or ""
+            record["rule"] = self.rule or ""
+            record["publisherEvidenceId"] = self.publisher_evidence_id or ""
+        return record
 
 
 @dataclass(frozen=True, slots=True)
@@ -605,6 +677,7 @@ class SemanticCompilation:
     contradictions: tuple[ContradictionCandidate, ...]
     retrieval_profile: dict[str, object]
     contradiction_overflow: tuple[ContradictionGroupOverflow, ...] = ()
+    supply_review_reasons: tuple[str, ...] = ()
 
     def profile_record(self) -> dict[str, object]:
         return {
@@ -756,9 +829,106 @@ def contradiction_candidates(
     )
 
 
+def _supply_relations(
+    pending: list[_Pending],
+    publishers: dict[str, Publisher | None],
+    resolver: EntityResolver | None,
+    unresolved: Counter[str],
+) -> tuple[tuple[SemanticRelation, ...], tuple[str, ...]]:
+    """`supplies` / `purchases_from` edges in claim order, within the per-page/source bounds.
+
+    Past a bound the later edges are not emitted and a review reason says where and how many,
+    so nothing is dropped silently. Every edge names the claim it was read in and its evidence.
+    """
+    relations: list[SemanticRelation] = []
+    kept_on_page: Counter[tuple[str, int]] = Counter()
+    kept_in_source: Counter[str] = Counter()
+    dropped_on_page: Counter[tuple[str, int]] = Counter()
+    dropped_in_source: Counter[str] = Counter()
+    for waiting in pending:
+        publisher = publishers[waiting.source.source_id]
+        if not waiting.hits or publisher is None or resolver is None:
+            continue
+        subject = resolver.canonical(publisher.form)
+        if subject is None:
+            continue
+        subject_id = _stable_id("entity", subject.casefold())
+        claim_id = str(waiting.row["claim_id"])
+        found: dict[str, SemanticRelation] = {}
+        for hit in waiting.hits:
+            for named in hit.items:
+                counterparty = resolver.canonical(named.form)
+                if counterparty is None:
+                    continue
+                object_id = _stable_id("entity", counterparty.casefold())
+                if object_id == subject_id:
+                    continue
+                relation_id = _stable_id("relation", claim_id, hit.predicate, subject_id, object_id)
+                found.setdefault(
+                    relation_id,
+                    SemanticRelation(
+                        relation_id=relation_id,
+                        subject_id=subject_id,
+                        predicate=hit.predicate,
+                        object_id=object_id,
+                        evidence_id=str(waiting.row["evidence_id"]),
+                        claim_id=claim_id,
+                        rule=hit.rule,
+                        publisher_evidence_id=publisher.evidence_id,
+                    ),
+                )
+        source_id = waiting.source.source_id
+        page_key = (source_id, waiting.source.page_number1)
+        for relation_id in sorted(found):
+            if kept_on_page[page_key] >= MAX_SUPPLY_RELATIONS_PER_PAGE:
+                dropped_on_page[page_key] += 1
+            elif kept_in_source[source_id] >= MAX_SUPPLY_RELATIONS_PER_SOURCE:
+                dropped_in_source[source_id] += 1
+            else:
+                kept_on_page[page_key] += 1
+                kept_in_source[source_id] += 1
+                relations.append(found[relation_id])
+    reasons = [
+        f"SUPPLY_PUBLISHER_UNRESOLVED:{source_id}:sentences={count}"
+        for source_id, count in unresolved.items()
+    ]
+    reasons.extend(
+        f"SUPPLY_RELATION_CAP_EXCEEDED:page:{source_id}#{page}:"
+        f"kept={kept_on_page[(source_id, page)]}:dropped={count}"
+        for (source_id, page), count in dropped_on_page.items()
+    )
+    reasons.extend(
+        f"SUPPLY_RELATION_CAP_EXCEEDED:source:{source_id}:"
+        f"kept={kept_in_source[source_id]}:dropped={count}"
+        for source_id, count in dropped_in_source.items()
+    )
+    return tuple(relations), tuple(sorted(reasons))
+
+
+@dataclass(slots=True)
+class _Pending:
+    """A claim whose entities wait for the corpus-wide entity resolution."""
+
+    row: dict[str, object]
+    source: SemanticSource
+    generic: tuple[tuple[str, str], ...]
+    hits: tuple[SupplyHit, ...]
+
+
+def _supply_hits(sentence: str) -> tuple[SupplyHit, ...]:
+    """Supply statements are read only from asserted, positive sentences (nothing hedged)."""
+    if _polarity(sentence) != "positive" or _modality(sentence) != "asserted":
+        return ()
+    return extract_supply_hits(sentence)
+
+
 def compile_semantics(sources: tuple[SemanticSource, ...]) -> SemanticCompilation:
-    claim_rows: list[dict[str, object]] = []
-    entity_mentions: defaultdict[str, list[tuple[str, str, str]]] = defaultdict(list)
+    texts_by_source: defaultdict[str, list[tuple[str, str]]] = defaultdict(list)
+    for source in sources:
+        texts_by_source[source.source_id].append((source.evidence_id, source.text))
+    publishers = {source_id: resolve_publisher(rows) for source_id, rows in texts_by_source.items()}
+    pending: list[_Pending] = []
+    unresolved: Counter[str] = Counter()
     languages: Counter[str] = Counter()
     for source in sources:
         tier, authority_score = authority_tier(source.authority)
@@ -768,39 +938,86 @@ def compile_semantics(sources: tuple[SemanticSource, ...]) -> SemanticCompilatio
             language = detect_language(sentence)
             languages[language] += 1
             claim_id = _stable_id("claim", source.logical_id, str(index), sentence.casefold())
-            entity_candidates = _entity_candidates(sentence)
-            entity_ids = tuple(
-                _stable_id("entity", label.casefold()) for label, _ in entity_candidates
+            hits = _supply_hits(sentence)
+            if hits and publishers[source.source_id] is None:
+                # The sentence stays a claim; no edge is guessed without a publisher.
+                unresolved[source.source_id] += 1
+                hits = ()
+            pending.append(
+                _Pending(
+                    row={
+                        "claim_id": claim_id,
+                        "logical_id": source.logical_id,
+                        "source_id": source.source_id,
+                        "source_version_id": source.source_version_id,
+                        "evidence_id": source.evidence_id,
+                        "text": sentence,
+                        "language": language,
+                        "polarity": _polarity(sentence),
+                        "modality": _modality(sentence),
+                        "authority": source.authority,
+                        "authority_tier": tier,
+                        "authority_score": authority_score,
+                        "temporal_refs": _temporal_refs(sentence),
+                        "numeric_values": tuple(
+                            match.group(0).strip() for match in _NUMBER.finditer(sentence)
+                        ),
+                        "topic_key": _topic_key(sentence),
+                        "retrieval_terms": tuple(
+                            dict.fromkeys(
+                                token for token in _tokens(sentence) if token not in _STOPWORDS
+                            )
+                        ),
+                    },
+                    source=source,
+                    generic=_entity_candidates(sentence),
+                    hits=hits,
+                )
             )
-            for (label, entity_type), entity_id in zip(entity_candidates, entity_ids, strict=True):
-                entity_mentions[entity_id].append((label, entity_type, claim_id))
-            claim_rows.append(
-                {
-                    "claim_id": claim_id,
-                    "logical_id": source.logical_id,
-                    "source_id": source.source_id,
-                    "source_version_id": source.source_version_id,
-                    "evidence_id": source.evidence_id,
-                    "text": sentence,
-                    "language": language,
-                    "polarity": _polarity(sentence),
-                    "modality": _modality(sentence),
-                    "authority": source.authority,
-                    "authority_tier": tier,
-                    "authority_score": authority_score,
-                    "temporal_refs": _temporal_refs(sentence),
-                    "numeric_values": tuple(
-                        match.group(0).strip() for match in _NUMBER.finditer(sentence)
-                    ),
-                    "entity_ids": entity_ids,
-                    "topic_key": _topic_key(sentence),
-                    "retrieval_terms": tuple(
-                        dict.fromkeys(
-                            token for token in _tokens(sentence) if token not in _STOPWORDS
-                        )
-                    ),
-                }
+
+    declarations = [
+        (publisher.form, publisher.aliases) for publisher in publishers.values() if publisher
+    ]
+    declarations.extend(
+        (named.form, named.aliases)
+        for waiting in pending
+        for hit in waiting.hits
+        for named in hit.items
+    )
+    resolver = EntityResolver(declarations) if declarations else None
+
+    entity_mentions: defaultdict[str, list[tuple[str, str, str]]] = defaultdict(list)
+    claim_rows: list[dict[str, object]] = []
+    for item in pending:
+        claim_id = str(item.row["claim_id"])
+        named: dict[str, tuple[str, str]] = {}
+        spellings = tuple(spelling.casefold() for hit in item.hits for spelling in hit.spellings())
+        for label, entity_type in item.generic:
+            if any(label.casefold() in spelling for spelling in spellings):
+                continue  # the counterparty mention already carries it
+            canonical = resolver.canonical(label) if resolver else None
+            name = canonical or label
+            named.setdefault(
+                _stable_id("entity", name.casefold()),
+                (name, "organization" if canonical else entity_type),
             )
+        publisher = publishers[item.source.source_id]
+        if item.hits and publisher and resolver:
+            for member in (
+                resolver.canonical(publisher.form),
+                *(resolver.canonical(entity.form) for hit in item.hits for entity in hit.items),
+            ):
+                if member:
+                    named.setdefault(
+                        _stable_id("entity", member.casefold()), (member, "organization")
+                    )
+        entity_ids = tuple(
+            sorted(named, key=lambda entity_id: (named[entity_id][0].casefold(), entity_id))
+        )
+        for entity_id in entity_ids:
+            name, entity_type = named[entity_id]
+            entity_mentions[entity_id].append((name, entity_type, claim_id))
+        claim_rows.append({**item.row, "entity_ids": entity_ids})
     claims = tuple(SemanticClaim(**row) for row in claim_rows)  # type: ignore[arg-type]
     claim_by_id = {claim.claim_id: claim for claim in claims}
     semantic_entities = tuple(
@@ -815,7 +1032,7 @@ def compile_semantics(sources: tuple[SemanticSource, ...]) -> SemanticCompilatio
         )
         for entity_id, mentions in sorted(entity_mentions.items())
     )
-    relations = tuple(
+    mention_relations = tuple(
         SemanticRelation(
             relation_id=_stable_id("relation", claim.claim_id, "mentions", entity_id),
             subject_id=claim.claim_id,
@@ -826,6 +1043,9 @@ def compile_semantics(sources: tuple[SemanticSource, ...]) -> SemanticCompilatio
         for claim in claims
         for entity_id in claim.entity_ids
     )
+    supply_relations, supply_reasons = _supply_relations(pending, publishers, resolver, unresolved)
+    relations = (*mention_relations, *supply_relations)
+    supply_review_reasons = supply_reasons
     domain = _domain(sources)
     contradictions, contradiction_overflow = contradiction_candidates(claims)
     return SemanticCompilation(
@@ -845,6 +1065,7 @@ def compile_semantics(sources: tuple[SemanticSource, ...]) -> SemanticCompilatio
             languages=languages,
         ),
         contradiction_overflow=contradiction_overflow,
+        supply_review_reasons=supply_review_reasons,
     )
 
 
