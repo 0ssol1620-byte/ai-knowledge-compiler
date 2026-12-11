@@ -6,6 +6,8 @@ import asyncio
 import hashlib
 import hmac
 import ipaddress
+import json
+import math
 import secrets
 import socket
 from collections.abc import Awaitable, Callable, Sequence
@@ -15,7 +17,6 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlsplit
 
 import httpx
-import orjson
 from akc_security import (
     UnsafeUrlError,
     UrlValidationResult,
@@ -198,6 +199,41 @@ encrypt_webhook_secret = encrypt_secret
 decrypt_webhook_secret = decrypt_secret
 
 
+# orjson's serialization contract, preserved after the move to stdlib json
+# (orjson 3.11.9, probed directly): integers must fit in [-2**63, 2**64 - 1],
+# dict keys must be str, and non-finite floats serialize as null. stdlib json
+# accepts arbitrary ints, coerces non-str keys, and emits NaN/Infinity, so
+# enforce the contract here; anything else is left for json.dumps, which
+# raises TypeError exactly like orjson did.
+_INT64_MIN = -(2**63)
+_UINT64_MAX = 2**64 - 1
+_MAX_CANONICAL_DEPTH = 128
+
+
+def _canonical_json_value(value: object, depth: int = 0) -> object:
+    """Return the value as orjson would serialize it, or raise TypeError."""
+    if depth > _MAX_CANONICAL_DEPTH:
+        raise TypeError("JSON value is nested too deeply")
+    if value is None or isinstance(value, (str, bool)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, int):
+        if _INT64_MIN <= value <= _UINT64_MAX:
+            return value
+        raise TypeError("Integer exceeds 64-bit range")
+    if isinstance(value, dict):
+        canonical: dict[str, object] = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TypeError("Dict key must be str")
+            canonical[key] = _canonical_json_value(item, depth + 1)
+        return canonical
+    if isinstance(value, (list, tuple)):
+        return [_canonical_json_value(item, depth + 1) for item in value]
+    return value
+
+
 def canonical_webhook_body(
     *,
     delivery_id: str,
@@ -207,14 +243,24 @@ def canonical_webhook_body(
     """Build the stable, signed webhook envelope."""
 
     try:
-        return orjson.dumps(
-            {
-                "data": payload,
-                "id": delivery_id,
-                "type": event_type,
-            },
-            option=orjson.OPT_SORT_KEYS,
-        )
+        # stdlib json, not orjson: orjson has unpatched memory-safety flaws
+        # (CVE-2026-111182, CVE-2026-111189, CVE-2026-120506) with no fixed
+        # release as of 2026-12-11, and this call site only needs
+        # deterministic compact JSON. sort_keys + compact separators +
+        # ensure_ascii=False reproduce orjson's sorted compact UTF-8 output;
+        # _canonical_json_value enforces orjson's remaining contract.
+        return json.dumps(
+            _canonical_json_value(
+                {
+                    "data": payload,
+                    "id": delivery_id,
+                    "type": event_type,
+                }
+            ),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
     except TypeError as exc:
         raise WebhookPayloadError from exc
 

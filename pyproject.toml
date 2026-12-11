@@ -33,7 +33,6 @@ dependencies = [
   "opentelemetry-exporter-otlp>=1.35,<2",
   "opentelemetry-instrumentation-fastapi>=0.56b0,<1",
   "opentelemetry-sdk>=1.35,<2",
-  "orjson>=3.11,<4",
   "pillow>=13,<14",
   "prometheus-client>=0.22,<1",
   "pydantic==2.13.4",
