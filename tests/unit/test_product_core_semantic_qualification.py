@@ -29,6 +29,6 @@ def test_committed_receipt_matches_the_shipped_code() -> None:
 
     receipt = (
         Path(__file__).resolve().parents[2]
-        / "docs/evidence/product-core-semantic-qualification-2026-12-10.json"
+        / "docs/evidence/product-core-semantic-qualification-2026-12-11.json"
     )
-    assert run_qualification("2026-12-10") == json.loads(receipt.read_text(encoding="utf-8"))
+    assert run_qualification("2026-12-11") == json.loads(receipt.read_text(encoding="utf-8"))
