@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from akc_product_core.semantics import SemanticSource, compile_semantics, detect_language
+from akc_product_core.semantics import (
+    SemanticSource,
+    company_boundaries,
+    compile_semantics,
+    detect_language,
+)
+from akc_product_core.supply_chain import Publisher
 
 
 def _source(logical_id: str, text: str, *, authority: str = "regulatory_filing") -> SemanticSource:
@@ -180,3 +186,64 @@ def test_supply_chain_sentences_without_a_copula_still_become_claims_with_entiti
     assert len(result.claims) == 2
     assert {entity.canonical_name for entity in result.entities} >= {"TSMC", "SK Hynix"}
     assert len(result.relations) >= 2
+
+
+ACME_COVER = "Acme Holdings Corporation (Exact name of registrant as specified in its charter)."
+GLOBEX_COVER = (
+    "Globex Instruments Corporation (Exact name of registrant as specified in its charter)."
+)
+
+
+def _topic_groups(result: object) -> dict[tuple[str, tuple[str, ...]], set[str]]:
+    """topic/time group -> the sources whose claims landed in it."""
+
+    groups: dict[tuple[str, tuple[str, ...]], set[str]] = {}
+    for claim in result.claims:  # type: ignore[attr-defined]
+        groups.setdefault((claim.topic_key, claim.temporal_refs), set()).add(claim.source_id)
+    return groups
+
+
+def test_the_same_words_from_two_companies_are_not_a_contradiction() -> None:
+    """A World holding several companies: "the Company" is not one subject."""
+    result = compile_semantics(
+        (
+            _source("acme-2025", f"{ACME_COVER} The Company reported 2025 revenue of 100 million."),
+            _source(
+                "globex-2025", f"{GLOBEX_COVER} The Company reported 2025 revenue of 120 million."
+            ),
+        )
+    )
+
+    # Both sentences land on one topic and one time, which is exactly what used to pair
+    # them; the company boundary is now what keeps them apart.
+    assert any(
+        {"source-acme-2025", "source-globex-2025"} <= sources
+        for sources in _topic_groups(result).values()
+    )
+    assert result.contradictions == ()
+
+
+def test_two_documents_of_one_company_still_disagree_across_documents() -> None:
+    result = compile_semantics(
+        (
+            _source("acme-q1", f"{ACME_COVER} The Company reported 2025 revenue of 100 million."),
+            _source("acme-q3", f"{ACME_COVER} The Company reported 2025 revenue of 120 million."),
+        )
+    )
+
+    assert len(result.contradictions) == 1
+    contradiction = result.contradictions[0]
+    assert contradiction.reason == "numeric_disagreement"
+    sources = {
+        claim.source_id for claim in result.claims if claim.claim_id in contradiction.claim_ids
+    }
+    assert sources == {"source-acme-q1", "source-acme-q3"}
+
+
+def test_company_boundaries_names_the_established_publisher_and_leaves_the_rest_empty() -> None:
+    boundaries = company_boundaries(
+        {"acme": Publisher("Acme Holdings Corporation", (), "evidence-acme"), "plain": None}
+    )
+
+    assert boundaries["acme"] == "company:acme holdings corporation"
+    assert boundaries["plain"] == ""

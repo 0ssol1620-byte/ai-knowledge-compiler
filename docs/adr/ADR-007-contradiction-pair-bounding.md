@@ -142,3 +142,42 @@ measurements), but recall on real corpora is unmeasured; there is no gold set. E
 enumerator-like numbers is a separate precision rule and is not in this change: it would move
 existing golden outputs (the `_fragmented_document` fixture is that shape), so it needs its own
 benchmark.
+
+## Addendum 2026-12-11: the group key carries the company a document speaks as
+
+The 2026-12-11 audit found the grouping pairs claims that are not about the same thing. A
+World can hold several companies' filings, and "the Company reported revenue of N million"
+normalizes to one `topic_key` for all of them. Measured on a four-document fixture (three
+companies, one of them with two documents) at the same topic and time: **6 pairs, 5 of them
+across a company boundary**, which is a person's review time spent on a disagreement that
+does not exist.
+
+What shipped (`semantics.py`):
+
+- `company_boundaries(publishers)` maps each source to `company:<normalized publisher form>`
+  when `resolve_publisher` established who the document speaks as (`supply_chain.py`), and to
+  `""` when it did not.
+- The group key is `(company, topic_key, temporal_refs)`; `group_id` includes the company when
+  there is one, so two companies' overflow records cannot collide on an id.
+- `compile_semantics` passes the boundaries from the publishers it already resolves.
+  `corpus_reduce` resolves them again from the part units, so its union recomputation uses the
+  boundary a whole compile would have used (the ADR-008 benchmark, `split == whole` over 200+
+  cases, still passes).
+
+Measured on the same fixture after the change: **1 pair, 0 across a boundary**, and the
+same-company pair (two documents of one company, 100 vs 140) is kept.
+
+What this does not do:
+
+- A document whose publisher is not established keeps the empty boundary and still pairs with
+  every other unattributed document, exactly as before. Nothing in the text tells two
+  unattributed documents apart, and per-document isolation would silently drop the real
+  disagreement that `test_numeric_disagreement_is_review_candidate_not_asserted_relation`
+  pins.
+- Two spellings of one company ("Globex Corp" vs "Globex Corporation") stay separate keys.
+  Folding them is the entity resolver's decision, and a false merge of two companies is worse
+  than a missed pair.
+- Recall is unmeasured; there is no gold set, which is why `topic_key` itself is untouched.
+- Digests: a World whose documents establish a publisher changes group ids and loses the
+  cross-company pairs, so `artifactHashes`, `manifestDigest` and `worldStateId` move on its next
+  compile — a rebuild, not a carry-over, like any other semantic change.

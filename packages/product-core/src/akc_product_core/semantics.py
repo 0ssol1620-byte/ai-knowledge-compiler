@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -761,8 +762,30 @@ def _candidate_pair_count(group: list[SemanticClaim]) -> int:
     return len(group) * (len(group) - 1) // 2 - quiet
 
 
+def company_boundaries(publishers: Mapping[str, Publisher | None]) -> dict[str, str]:
+    """The company each source speaks as, as a contradiction group key.
+
+    A source whose publisher was not established maps to the empty string: nothing in its
+    text says which organization it is about, so its claims keep grouping together exactly
+    as they did before this boundary existed. Two established, different companies are the
+    case this function exists for: "the Company's revenue was ..." reads the same for both,
+    and pairing the two is a false contradiction. Spellings that differ ("Globex Corp" vs
+    "Globex Corporation") stay separate keys; folding them is the entity resolver's job and
+    a false merge of two companies would be worse than a missed pair.
+    """
+
+    return {
+        source_id: f"company:{_normalized_space(publisher.form).casefold()}"
+        if publisher is not None
+        else ""
+        for source_id, publisher in publishers.items()
+    }
+
+
 def contradiction_candidates(
     claims: tuple[SemanticClaim, ...],
+    *,
+    companies: Mapping[str, str] | None = None,
 ) -> tuple[tuple[ContradictionCandidate, ...], tuple[ContradictionGroupOverflow, ...]]:
     """Pair claims on one topic and time that disagree, sorted by contradiction ID.
 
@@ -770,12 +793,17 @@ def contradiction_candidates(
     Groups are admitted smallest first, so the compile bound keeps the most specific
     disagreements. Shared by `compile_semantics` and `corpus_reduce`, which recomputes both
     over the union of part claims so that nothing across a part seam is lost.
+
+    `companies` is `company_boundaries(publishers)` and becomes part of the group key, so a
+    group never mixes two companies' documents. Without it, the grouping is the pre-boundary
+    one (topic and time only).
     """
 
-    grouped: defaultdict[tuple[str, tuple[str, ...]], list[SemanticClaim]] = defaultdict(list)
+    grouped: defaultdict[tuple[str, str, tuple[str, ...]], list[SemanticClaim]] = defaultdict(list)
     for claim in claims:
         if claim.topic_key and claim.topic_key not in _NON_CONTRADICTION_TOPICS:
-            grouped[(claim.topic_key, claim.temporal_refs)].append(claim)
+            company = companies.get(claim.source_id, "") if companies is not None else ""
+            grouped[(company, claim.topic_key, claim.temporal_refs)].append(claim)
     sized = sorted(
         ((_candidate_pair_count(group), key, group) for key, group in grouped.items()),
         key=lambda row: (row[0], row[1]),
@@ -783,7 +811,7 @@ def contradiction_candidates(
     remaining = MAX_CONTRADICTION_PAIRS_PER_COMPILE
     overflow: list[ContradictionGroupOverflow] = []
     contradiction_rows: dict[str, ContradictionCandidate] = {}
-    for pairs, (topic_key, temporal_refs), group in sized:
+    for pairs, (company, topic_key, temporal_refs), group in sized:
         if pairs == 0:
             continue
         cause: Literal["group", "compile"] | None = None
@@ -794,7 +822,14 @@ def contradiction_candidates(
         if cause is not None:
             overflow.append(
                 ContradictionGroupOverflow(
-                    group_id=_stable_id("contradiction_group", topic_key, *temporal_refs),
+                    group_id=_stable_id(
+                        "contradiction_group",
+                        *(
+                            (company, topic_key, *temporal_refs)
+                            if company
+                            else (topic_key, *temporal_refs)
+                        ),
+                    ),
                     topic_key=topic_key,
                     temporal_refs=temporal_refs,
                     claim_count=len(group),
@@ -1060,7 +1095,9 @@ def compile_semantics(sources: tuple[SemanticSource, ...]) -> SemanticCompilatio
     supply_relations, supply_coverage = _supply_relations(pending, publishers, resolver, unresolved)
     relations = (*mention_relations, *supply_relations)
     domain = _domain(sources)
-    contradictions, contradiction_overflow = contradiction_candidates(claims)
+    contradictions, contradiction_overflow = contradiction_candidates(
+        claims, companies=company_boundaries(publishers)
+    )
     return SemanticCompilation(
         domain=domain,
         object_types=_DOMAIN_OBJECT_TYPES[domain],
@@ -1093,6 +1130,7 @@ __all__ = [
     "SemanticRelation",
     "SemanticSource",
     "authority_tier",
+    "company_boundaries",
     "compile_semantics",
     "contradiction_candidates",
     "detect_language",

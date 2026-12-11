@@ -25,7 +25,7 @@ Every refusal is a `CorpusReduceError` with a stable code. There is no partial r
 from __future__ import annotations
 
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -57,8 +57,10 @@ from .semantics import (
     SemanticSource,
     _domain,
     _retrieval_profile,
+    company_boundaries,
     contradiction_candidates,
 )
+from .supply_chain import resolve_publisher
 
 REDUCE_VERSION = "tavonel.corpus_reduce.v1"
 CORPUS_WORLD_SCHEMA = "tavonel.product_core.corpus_world.v1"
@@ -572,7 +574,17 @@ def corpus_reduce(parts: Sequence[ReducePart]) -> tuple[dict[str, Any], dict[str
 
     semantic_claims = tuple(_claim(item["payload"]) for item in claims)
     claim_by_id = {claim.claim_id: claim for claim in semantic_claims}
-    contradictions, contradiction_overflow = contradiction_candidates(semantic_claims)
+    # The boundary a whole compile would have used: the publisher is resolved from each
+    # document's own units, which the parts carry in full.
+    texts_by_source: defaultdict[str, list[tuple[str, str]]] = defaultdict(list)
+    for unit in ordered_units:
+        texts_by_source[unit["sourceId"]].append((unit["evidenceId"], unit["text"]))
+    companies = company_boundaries(
+        {source_id: resolve_publisher(rows) for source_id, rows in texts_by_source.items()}
+    )
+    contradictions, contradiction_overflow = contradiction_candidates(
+        semantic_claims, companies=companies
+    )
     languages: Counter[str] = Counter(claim.language for claim in semantic_claims)
     domain = _domain(
         tuple(
