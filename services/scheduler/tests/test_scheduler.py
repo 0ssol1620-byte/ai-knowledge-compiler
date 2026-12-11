@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import uuid
 from collections import deque
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import orjson
 import pytest
 import pytest_asyncio
 from akc_api.database import Base
@@ -1181,7 +1181,7 @@ async def test_retry_preserves_idempotency_identity_then_delivers(
     assert first_call[2]["Idempotency-Key"] == second_call[2]["Idempotency-Key"] == str(delivery_id)
     assert first_call[2]["X-AKC-Delivery-Attempt"] == "1"
     assert second_call[2]["X-AKC-Delivery-Attempt"] == "2"
-    assert orjson.loads(first_call[1])["id"] == str(delivery_id)
+    assert json.loads(first_call[1])["id"] == str(delivery_id)
 
 
 async def test_retry_delay_starts_when_slow_attempt_finishes(
