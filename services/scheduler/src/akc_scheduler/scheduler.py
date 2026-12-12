@@ -199,7 +199,7 @@ def outbox_claim_statement(
     now: datetime,
     batch_size: int,
     dialect_name: str,
-) -> Select[tuple[OutboxEvent]]:
+) -> Select[OutboxEvent]:
     """Build a PostgreSQL SKIP LOCKED claim, omitting it for SQLite."""
 
     statement = (
@@ -222,7 +222,7 @@ def dispatch_claim_statement(
     now: datetime,
     dialect_name: str,
     candidate_tenants: int = 1,
-) -> Select[tuple[OutboxEvent]]:
+) -> Select[OutboxEvent]:
     """Claim the oldest due dispatch from each tenant in a bounded fair scan."""
 
     if candidate_tenants < 1:
@@ -267,7 +267,7 @@ def delivery_claim_statement(
     *,
     now: datetime,
     dialect_name: str,
-) -> Select[tuple[WebhookDelivery]]:
+) -> Select[WebhookDelivery]:
     """Build a single-delivery row claim for one bounded HTTP attempt."""
 
     statement = (

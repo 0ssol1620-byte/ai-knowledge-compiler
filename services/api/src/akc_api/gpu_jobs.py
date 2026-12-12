@@ -652,7 +652,7 @@ async def enqueue_gpu_invocation(
             raise
         if existing.request_manifest_sha256 != spec.request_manifest_sha256:
             raise GpuInvocationConflict("gpu_invocation_idempotency_conflict") from None
-        return cast(GpuProviderInvocation, existing)
+        return existing
     return invocation
 
 

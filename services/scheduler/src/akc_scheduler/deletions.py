@@ -48,7 +48,7 @@ def deletion_claim_statement(
     *,
     now: datetime,
     dialect_name: str,
-) -> Select[tuple[OutboxEvent]]:
+) -> Select[OutboxEvent]:
     statement = (
         select(OutboxEvent)
         .where(
@@ -77,7 +77,7 @@ def retention_claim_statement(
     now: datetime,
     dialect_name: str,
     limit: int,
-) -> Select[tuple[Document, int]]:
+) -> Select[Document, int]:
     """Claim a bounded oldest-first retention candidate set."""
 
     statement = (
