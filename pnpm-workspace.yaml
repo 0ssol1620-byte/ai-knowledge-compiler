@@ -36,6 +36,12 @@ overrides:
   basic-ftp: 6.2.1
   cross-spawn: 7.1.2
   ws: 8.23.1
+  # 2026-12-12 security track: pnpm audit moderate findings (5 packages)
+  css-what: 8.1.0
+  ip-address: 10.7.7
+  "@vitest/mocker": 4.1.12
+  "glob@13": 14.0.6
+  "minimatch@10": 11.0.12
 
 patchedDependencies:
   minimatch@3.1.5: patches/minimatch@3.1.5.patch

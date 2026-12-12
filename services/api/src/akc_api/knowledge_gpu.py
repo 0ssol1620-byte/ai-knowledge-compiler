@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from akc_cir import (
     ConflictCandidate,
@@ -397,7 +397,10 @@ class StageDInput(BaseModel):
 
 type KnowledgeStageInput = StageAInput | StageBInput | StageCInput | StageDInput
 _STAGE_INPUT_ADAPTER: TypeAdapter[KnowledgeStageInput] = TypeAdapter(
-    Annotated[KnowledgeStageInput, Field(discriminator="stage")]
+    cast(
+        Any,
+        Annotated[KnowledgeStageInput, Field(discriminator="stage")],
+    )
 )
 
 
@@ -522,7 +525,10 @@ class StageDResult(BaseModel):
 
 type KnowledgeStageResult = StageAResult | StageBResult | StageCResult | StageDResult
 _STAGE_RESULT_ADAPTER: TypeAdapter[KnowledgeStageResult] = TypeAdapter(
-    Annotated[KnowledgeStageResult, Field(discriminator="stage")]
+    cast(
+        Any,
+        Annotated[KnowledgeStageResult, Field(discriminator="stage")],
+    )
 )
 
 

@@ -93,7 +93,7 @@ async def _target(
     ).one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "TEAM_MEMBER_NOT_FOUND"})
-    return cast(User, row[0]), cast(Membership, row[1])
+    return row[0], row[1]
 
 
 def _authorize_target_role(membership: Membership, role: ProjectRole) -> None:
@@ -292,7 +292,7 @@ async def revoke_project_member(
         .where(User.id == user_id)
     )
     target_row = target.one_or_none()
-    if target_row is not None and cast(Membership, target_row[1]).role in {"owner", "admin"}:
+    if target_row is not None and target_row[1].role in {"owner", "admin"}:
         raise HTTPException(
             status_code=403,
             detail={"code": "PROJECT_ACCESS_IMPLICIT_ADMIN"},

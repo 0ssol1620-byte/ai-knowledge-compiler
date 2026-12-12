@@ -276,7 +276,7 @@ async def _assert_durable_scope(
         raise ParallelV6AdmissionError("GPU_PARALLEL_V6_RESULT_SCOPE_MISMATCH")
     if attempt.state not in {"RUNNING", "OUTPUT_RECEIVED"}:
         raise ParallelV6AdmissionError("GPU_PARALLEL_V6_RESULT_STATE_INVALID_OUTPUT")
-    return cast(ParallelParseAttempt, attempt)
+    return attempt
 
 
 async def admit_parallel_v6_output(

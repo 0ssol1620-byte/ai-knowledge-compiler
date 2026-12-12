@@ -4517,7 +4517,7 @@ async def _status_counts(
             .group_by(status_column)
         )
     ).all()
-    return {str(status): int(count) for status, count in rows}
+    return {str(status): int(cast(int, count)) for status, count in rows}
 
 
 async def _integrity_projection(
