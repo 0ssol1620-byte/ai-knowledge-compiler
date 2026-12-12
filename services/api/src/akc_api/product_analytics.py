@@ -859,7 +859,13 @@ async def build_product_analytics_snapshot(
         event_rows = []
     else:
         event_rows = [
-            (cast(uuid.UUID | None, actor_id), cast(str, action), cast(str, target_id), cast(dict[str, Any], metadata), _aware(cast(datetime, occurred_at)))
+            (
+                cast(uuid.UUID | None, actor_id),
+                cast(str, action),
+                cast(str, target_id),
+                cast(dict[str, Any], metadata),
+                _aware(cast(datetime, occurred_at)),
+            )
             for actor_id, action, target_id, metadata, occurred_at in (
                 await session.execute(
                     select(
