@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import UTC, timedelta
 from decimal import Decimal
+from functools import partial
 from typing import Any, cast
 
 from akc_cir import (
@@ -116,6 +117,14 @@ from akc_api.page_attempts import (
     next_attempt_number,
     transition_page_attempt,
 )
+from akc_api.page_gate_runtime import (
+    PageGateConfig,
+    PageGateMode,
+    default_gate_client,
+    evaluate_page_gate,
+    mistral_readiness,
+    resolve_page_gate_mode,
+)
 from akc_api.page_quality import (
     PageQualityBlock,
     evaluate_page_quality,
@@ -160,8 +169,18 @@ _INTERNAL_CROSS_CHECK_REASONS = frozenset(
 
 
 def _public_route_reasons(reason_codes: Sequence[str]) -> list[str]:
-    """Keep measured second-reader readiness out of customer DTOs and events."""
-    return [code for code in reason_codes if code not in _INTERNAL_CROSS_CHECK_REASONS]
+    """Keep measured second-reader readiness out of customer DTOs and events.
+
+    W36 page-gate codes are internal for the same reason: shadow telemetry
+    must not change anything a customer can see, and canary routing is
+    explained by the route itself, not by the gate's vocabulary.
+    """
+    return [
+        code
+        for code in reason_codes
+        if code not in _INTERNAL_CROSS_CHECK_REASONS
+        and not code.startswith(("W36_", "ADMISSION_", "GATE_"))
+    ]
 
 
 async def audit(
@@ -3827,6 +3846,12 @@ async def _run_compile_job_impl(
         page_assets: dict[uuid.UUID, list[PageAsset]] = {}
         for page_asset_row in page_asset_rows:
             page_assets.setdefault(page_asset_row.page_id, []).append(page_asset_row)
+        # W36-08 page gate: resolved once per job so a flag flip (rollback)
+        # takes effect on the next job, never mid-job. OFF is the default
+        # and leaves every route exactly as the champion decided it.
+        gate_mode = await resolve_page_gate_mode(session, tenant_id=job.tenant_id)
+        gate_config = PageGateConfig.from_settings(settings)
+        gate_client = default_gate_client(gate_config)
         total_pages = len(pages)
         for index, page in enumerate(pages, 1):
             if (
@@ -3843,15 +3868,55 @@ async def _run_compile_job_impl(
                 preflight_metrics=page.preflight_metrics,
             )
             page_context = page_runtime.context
-            selected = select_first_route(
-                page_context,
-                _persisted_router_metrics(page),
-            )
+            router_metrics = _persisted_router_metrics(page)
+            selected = select_first_route(page_context, router_metrics)
             page_attempt = await _job_page_attempt(
                 session,
                 job=job,
                 page_id=page.id,
             )
+            gate_codes: tuple[str, ...] = ()
+            if gate_mode is not PageGateMode.OFF and page_attempt is None:
+                # Shadow records what the gate would have done and keeps the
+                # champion; canary applies it only after admission, a pinned
+                # in-contract call, recorded telemetry, and Mistral
+                # readiness. Every refusal returns the champion, named.
+                gate_asset = _select_inference_raster(
+                    page_assets.get(page.id, []),
+                    page=page,
+                    route=selected.route,
+                    mode=page_context.mode,
+                )
+                gate_image_size = 0
+                gate_image_sha256: str | None = None
+                if gate_asset is not None:
+                    try:
+                        gate_image_size = _visual_asset_values(gate_asset)[2]
+                        gate_image_sha256 = gate_asset.sha256
+                    except ValueError:
+                        gate_asset = None
+                mistral_ready, _mistral_codes = mistral_readiness(page_runtime)
+                gate_outcome = await evaluate_page_gate(
+                    mode=gate_mode,
+                    config=gate_config,
+                    context=page_context,
+                    metrics=router_metrics,
+                    tenant_id=job.tenant_id,
+                    document_id=document.id,
+                    page_id=page.id,
+                    run_id=str(job.id),
+                    image_size_bytes=gate_image_size,
+                    image_sha256=gate_image_sha256,
+                    image_loader=(
+                        partial(object_store.read_derived, gate_asset.storage_key)
+                        if object_store is not None and gate_asset is not None
+                        else None
+                    ),
+                    client=gate_client,
+                    mistral_ready=mistral_ready,
+                )
+                selected = gate_outcome.effective
+                gate_codes = gate_outcome.codes
             route = selected.route
             route_profile = selected.route_profile.value
             route_policy_version = selected.policy_version
@@ -3883,6 +3948,8 @@ async def _run_compile_job_impl(
                     "sensitive_data_external_transfer_denied",
                     "fail_closed_quarantine",
                 )
+            if gate_codes:
+                route_reasons = (*route_reasons, *gate_codes)
             await emit_event(
                 session,
                 job=job,

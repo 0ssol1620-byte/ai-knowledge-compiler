@@ -39,16 +39,20 @@ What the gate may and may not decide is the whole of this module.
 
 Two honest limits, both enforced in code rather than promised in prose:
 
-1. **An unpinned gate decides nothing.** ``CLAUDE.md``: pin the model ID,
-   revision, input mode, prompt, schema and price snapshot in a receipt, or the
-   capability does not exist. A response whose fingerprint lacks a model
-   revision or a prompt hash is ``ERROR_CONTRACT`` and the page falls to the
-   champion. Today the jev-omni revision and prompt hash are *not* pinned, so
-   this policy is implemented and inert until a client records them.
-2. **The thresholds are uncalibrated.** ``sure_top1`` and ``sure_margin`` come
-   from no measured corpus yet; :attr:`PageGatePolicy.calibrated` is
-   ``Literal[False]`` and refuses to be set true. W36-15 sets them on the dev2
-   split once and freezes them, or they stay guesses.
+1. **An unpinned gate decides nothing.** The pin is the served model ID,
+   prompt hash, vocabulary hash and render spec, frozen by the RTR-13
+   calibration run (2026-12-13). The provider API does not expose a model
+   revision, so no revision is fabricated: ``model_revision`` is recorded
+   only when a response actually carries one, and it is not part of the pin.
+   A response whose fingerprint does not match the pin is
+   ``ERROR_CONTRACT`` and the page falls to the champion.
+2. **The thresholds are calibrated and frozen.** RTR-13 measured dev2 (120
+   pages) and H2 (450 pages) against ``sionic-ai/jev-omni`` and froze
+   ``sure_top1`` 0.60, ``sure_margin`` 0.20 and the ``V_CLEAN`` guard
+   ``v_clean_min_p`` 0.75 under calibration config hash
+   ``37504d42...`` (see :data:`CALIBRATED_CONFIG_SHA256`). The image token
+   floor is 300, below the measured 448-462 tokens per page and above a
+   text-only call.
 
 The five categories are the routing vocabulary and nothing else is: an answer
 outside it is a contract error, not a novel path.
@@ -61,7 +65,7 @@ import json
 import math
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from akc_cir import ContractModel
 from pydantic import Field, model_validator
@@ -80,6 +84,18 @@ POLICY_ARTIFACT_NAME = "w36_policy.json"
 
 #: jev-omni's input limit for images (OpenGateway jev documentation, 2026-12-08).
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
+
+#: RTR-13 calibration pin (2026-12-13). The served model matched on 570/570
+#: calls; the API exposes no revision, so the pin is model + prompt +
+#: vocabulary + render, never a fabricated revision string.
+GATE_MODEL_ID = "sionic-ai/jev-omni"
+GATE_PROMPT_SHA256 = "d58aa7b56d79be9a4e3833771d7ed1db89341f7b3ef15e07d73a2693f5d23417"
+GATE_RENDER_SPEC = "page_png_144dpi_v1"
+#: Frozen threshold config: top1>=0.60, margin>=0.20, V_CLEAN p>=0.75,
+#: image_token_floor=300.
+CALIBRATED_CONFIG_SHA256 = (
+    "37504d426f0eee91a999a57d6a32b1d80d9626c9dcdd2e140d50f95990c7d231"
+)
 
 
 class PageGateVerdict(StrEnum):
@@ -136,18 +152,28 @@ class TenantClass(StrEnum):
 
 
 class GateFingerprint(ContractModel):
-    """What the call actually was: model, revision, instruction and render spec."""
+    """What the call actually was: model, instruction and render spec.
 
-    model_id: str = "sionic-ai/jev-omni"
+    ``model_revision`` is recorded only when the provider actually returns
+    one; the RTR-13 pin does not require it because the API does not expose
+    it, and inventing one would name a capability nobody measured.
+    """
+
+    model_id: str = GATE_MODEL_ID
     model_revision: str | None = None
     prompt_sha256: str | None = None
     vocabulary_sha256: str = GATE_VOCABULARY_SHA256
-    render_spec: str = "page_png_144dpi_v1"
+    render_spec: str = GATE_RENDER_SPEC
 
     @property
     def pinned(self) -> bool:
-        """A gate without a revision and an instruction hash names no capability."""
-        return bool(self.model_revision and self.prompt_sha256)
+        """Pinned means the call matches the calibrated model/prompt/render."""
+        return (
+            self.model_id == GATE_MODEL_ID
+            and self.prompt_sha256 == GATE_PROMPT_SHA256
+            and self.vocabulary_sha256 == GATE_VOCABULARY_SHA256
+            and self.render_spec == GATE_RENDER_SPEC
+        )
 
 
 class GateResponse(ContractModel):
@@ -185,20 +211,39 @@ class GateResult(ContractModel):
 
 
 class PageGatePolicy(ContractModel):
-    """The gate's contract. Thresholds are provisional and say so."""
+    """The gate's contract, with RTR-13 calibrated thresholds frozen."""
 
     policy_version: str = W36_POLICY_VERSION
     #: Below this many prompt tokens the image was not attached. jev answers a
     #: plausible 0.7881 without an image (OpenGateway validation note, §4), so the
-    #: token count is the only evidence that it saw the page. The floor is set
-    #: from the observed image calls (1,366-1,391 tokens) with room below; the
-    #: 144 dpi page-PNG figure is still unmeasured.
-    image_token_floor: Annotated[int, Field(ge=1)] = 900
+    #: token count is the only evidence that it saw the page. RTR-13 measured
+    #: 448-462 input tokens per 144 dpi page PNG; the floor sits below that
+    #: and above a text-only call.
+    image_token_floor: Annotated[int, Field(ge=1)] = 300
     sure_top1: Annotated[float, Field(gt=0.0, le=1.0)] = 0.60
     sure_margin: Annotated[float, Field(ge=0.0, le=1.0)] = 0.20
+    #: Extra guard for V_CLEAN only: a false-clean page skips OCR entirely, so
+    #: its cost asymmetry demands more than the generic sure bar (RTR-13:
+    #: distorted pages argmaxed V_CLEAN 16 times on H2, only 7 pass 0.75).
+    v_clean_min_p: Annotated[float, Field(gt=0.0, le=1.0)] = 0.75
     probability_sum_tolerance: Annotated[float, Field(gt=0.0, le=0.1)] = 0.01
-    #: Never true here. Calibration is a separate, reviewed act on a named corpus.
-    calibrated: Literal[False] = False
+    #: Calibrated on dev2+H2 and frozen; the config hash names the exact set.
+    calibrated: bool = True
+    calibration_config_sha256: str = CALIBRATED_CONFIG_SHA256
+
+    @model_validator(mode="after")
+    def calibrated_means_the_frozen_config(self) -> PageGatePolicy:
+        if self.calibrated and (
+            self.calibration_config_sha256 != CALIBRATED_CONFIG_SHA256
+            or self.image_token_floor != 300
+            or self.sure_top1 != 0.60
+            or self.sure_margin != 0.20
+            or self.v_clean_min_p != 0.75
+        ):
+            raise ValueError(
+                "a calibrated policy must carry the frozen RTR-13 config"
+            )
+        return self
 
 
 DEFAULT_POLICY = PageGatePolicy()
@@ -216,15 +261,19 @@ def judge_gate_response(
         return GateResult(state=response.state, reason_codes=(response.state.value,))
 
     fingerprint = response.fingerprint
-    if not fingerprint.pinned:
-        codes = ["GATE_FINGERPRINT_UNPINNED"]
-        if not fingerprint.model_revision:
-            codes.append("GATE_MODEL_REVISION_MISSING")
-        if not fingerprint.prompt_sha256:
-            codes.append("GATE_PROMPT_SHA256_MISSING")
-        return _contract_error(*codes)
     if fingerprint.vocabulary_sha256 != GATE_VOCABULARY_SHA256:
         return _contract_error("GATE_VOCABULARY_DRIFT")
+    if not fingerprint.pinned:
+        codes = ["GATE_FINGERPRINT_UNPINNED"]
+        if fingerprint.model_id != GATE_MODEL_ID:
+            codes.append("GATE_MODEL_ID_MISMATCH")
+        if not fingerprint.prompt_sha256:
+            codes.append("GATE_PROMPT_SHA256_MISSING")
+        elif fingerprint.prompt_sha256 != GATE_PROMPT_SHA256:
+            codes.append("GATE_PROMPT_SHA256_MISMATCH")
+        if fingerprint.render_spec != GATE_RENDER_SPEC:
+            codes.append("GATE_RENDER_SPEC_MISMATCH")
+        return _contract_error(*codes)
     if response.input_tokens < policy.image_token_floor:
         return _contract_error("GATE_IMAGE_NOT_ATTACHED")
     if response.image_sha256 is None:
@@ -258,6 +307,8 @@ def judge_gate_response(
         default=0.0,
     )
     sure = top1 >= policy.sure_top1 and top1 - runner_up >= policy.sure_margin
+    if verdict is PageGateVerdict.V_CLEAN and top1 < policy.v_clean_min_p:
+        sure = False
     return GateResult(
         state=GateState.SCORED,
         verdict=verdict,
