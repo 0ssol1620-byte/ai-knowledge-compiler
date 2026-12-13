@@ -7,8 +7,9 @@ Mistral OCR 4 reader decided in
 nothing in `services/` called it. This change wires it into the compile path
 behind flags, with every default closed. It does **not** move any production
 traffic by itself. The gate pin and thresholds were calibrated and frozen
-by RTR-13 on 2026-12-13 (below); the HTTP client and operator settings are
-the remaining S1 steps, so the gate still decides nothing in production.
+by RTR-13 on 2026-12-13 (below) and the HTTP client has landed (below);
+operator settings plus the shadow flag row are the remaining S1 steps, so
+the gate still decides nothing in production until an operator enters S1.
 
 ## Where it is wired
 
@@ -84,6 +85,8 @@ documents are refused admission and read by the champion.
 | `AKC_W36_GATE_CAP_USD_MICRO` | `250000` | hard cap per envelope ($0.25, the pinned artifact value) |
 | `AKC_W36_GATE_ENVELOPE_ID` | `w36-page-gate` | ledger envelope identity |
 | `AKC_W36_GATE_TIMEOUT_SECONDS` | `30` | gate call timeout; a timeout books the reservation |
+| `AKC_OPENGATEWAY_API_KEY` | empty | jev-omni client credential; empty = no client constructed |
+| `AKC_OPENGATEWAY_BASE_URL` | `https://apis.opengateway.ai` | decisions endpoint base; non-https = no client |
 
 ## Cap ledger and the multi-writer problem
 
@@ -137,23 +140,34 @@ OpenGateway/Mistral terms + disclosure review. Until the binding exists,
 
 ## jev-omni client readiness
 
-`default_gate_client()` returns `None` on purpose. There is no pinned
-jev-omni revision or instruction hash, no provider-terms review, and no HTTP
-adapter in the service tree, so an admitted page records
-`W36_GATE_CLIENT_UNCONFIGURED` and stays on the champion. The `GateClient`
-protocol is the seam the pin/calibration lane plugs into; a client must
-return the fingerprint of the call it actually made, and
-`judge_gate_response` refuses anything unpinned, out of vocabulary, below
-the image-token floor, or without the image digest.
+The HTTP client landed 2026-12-13 as `akc_api.jev_gate_client.JevGateClient`,
+the transplant of the RTR-13 runner's exact call shape:
+`POST {base}/v1/decisions` with the pinned model id, a fixed state
+sentence, the calibrated `page_category` instruction/criteria (hash
+recomputed in tests against `GATE_PROMPT_SHA256`), the single rendered
+page PNG, and `extra.debug=["routing"]`. No filename, tenant, document,
+page, or account identifier is accepted by the client API, metadata-bearing
+PNG chunks are refused before sending, and the only headers set are
+`Authorization` (the key, never logged), `Content-Type`, and
+`Accept: application/json`; captured-transport
+tests lock the payload allowlist. `default_gate_client()` constructs it only
+when `AKC_OPENGATEWAY_API_KEY` is configured and the base URL is https;
+otherwise it returns `None` and an admitted page records
+`W36_GATE_CLIENT_UNCONFIGURED` on the champion. An unpinned fingerprint is
+refused before egress (no spend), a timeout/transport/HTTP failure raises so
+the reservation books its upper bound, and a 200 response is passed unjudged
+to `judge_gate_response`, which names any contract breach while the measured
+tokens settle the real cost. Configuring the key alone enables nothing:
+flags, allowlist, cap ledger, and shadow log remain separate closed defaults.
 
 ## Rollout ladder status
 
 - **S0 replay**: not done here. Entry still needs the frozen policy review
   and the pinned fingerprint.
-- **S1 shadow**: the wiring is ready; entry needs the shadow flag row, the
-  cap ledger and shadow log paths, a configured client with a pinned
-  fingerprint, and a public-record tenant allowlist. Routes do not change
-  in shadow.
+- **S1 shadow**: the wiring and client are ready; entry needs the operator
+  settings (key, prompt hash, cap ledger and shadow log paths, public-record
+  tenant allowlist) plus the shadow flag row, then >=100 public-record
+  observations. Routes do not change in shadow.
 - **S2 canary**: entry needs S0/S1 evidence per the decision doc, Mistral
   readiness above, the multi-writer ledger replacement if more than one
   gate writer will run, and the disclosure/terms lane closed for any tenant
@@ -170,6 +184,11 @@ route, canary applies only when Mistral is ready, customer and private pages
 are never sent out, an unpinned gate decides nothing, unconfigured
 client/cap/telemetry means no call, a timeout books the reservation, a
 second ledger writer is refused, and settings default closed.
+`services/api/tests/test_jev_gate_client.py` pins the captured payload
+allowlist, the prompt-hash recomputation, pre-egress refusals sending
+nothing, timeout/HTTP failures raising without leaking the key, and
+`default_gate_client` staying `None` without a key or with a plaintext
+base URL. No paid call is made by either suite.
 
 
 ## Calibration pin (RTR-13, 2026-12-13)

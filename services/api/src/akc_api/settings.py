@@ -175,6 +175,14 @@ class Settings(BaseSettings):
         pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{1,80}$",
     )
     w36_gate_timeout_seconds: float = Field(default=30.0, ge=1.0, le=120.0)
+    # OpenGateway credential for the jev-omni gate client. Absent (the
+    # default) means no client is constructed and an admitted page records
+    # W36_GATE_CLIENT_UNCONFIGURED on the champion; the key alone never
+    # enables the gate (flags, allowlist, cap ledger, and shadow log are
+    # separate operator decisions). The base URL is pinned to https by the
+    # client constructor; anything else also yields no client.
+    opengateway_api_key: SecretStr | None = None
+    opengateway_base_url: str = "https://apis.opengateway.ai"
     training_opt_in_default: bool = False
     default_retention_days: int = Field(default=7, ge=0, le=3650)
     event_retention_days: int = Field(default=7, ge=1, le=365)
