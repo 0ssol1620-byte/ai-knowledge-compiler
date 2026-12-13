@@ -23,7 +23,7 @@ dependencies = [
   # `dependency-audit` and the trivy gate on all four GPU worker images.
   "cryptography>=50,<52",
   "defusedxml>=0.7,<1",
-  "fastapi==0.165.2",
+  "fastapi==0.166.0",
   "filetype>=1.2,<2",
   "httpx>=0.28,<1",
   "jsonschema>=4.25,<5",
