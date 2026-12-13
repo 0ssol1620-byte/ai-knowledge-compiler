@@ -47,12 +47,13 @@ database-backed ledger, and a stale lock file left by a crashed writer keeps
 the gate off (champion) until an operator removes it. Both limits are
 deliberate and fail in the safe direction.
 
-There is deliberately no jev-omni HTTP client in this module yet: the
-revision/instruction pin, the provider terms review, and the calibration are
-separate lanes, and inventing an endpoint here would fake a capability.
-``default_gate_client`` therefore returns ``None`` and an admitted page
-records ``W36_GATE_CLIENT_UNCONFIGURED`` on the champion. The client seam
-(``GateClient``) is what that lane plugs into.
+The jev-omni HTTP client itself lives in ``akc_api.jev_gate_client`` (the
+RTR-13 calibrated call shape, payload-allowlist locked). It is constructed
+only when the operator has configured an OpenGateway key; without one
+``default_gate_client`` returns ``None`` and an admitted page records
+``W36_GATE_CLIENT_UNCONFIGURED`` on the champion. Configuring the key alone
+enables nothing: the flags, the public-record allowlist, the cap ledger,
+and the shadow log are separate operator decisions, each closed by default.
 """
 
 from __future__ import annotations
@@ -103,6 +104,7 @@ from akc_router.page_gate_telemetry import (
     GateShadowEntry,
     SettlementExceeded,
 )
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from akc_api.feature_flags import (
@@ -110,6 +112,7 @@ from akc_api.feature_flags import (
     PAGE_GATE_SHADOW_FLAG,
     feature_enabled,
 )
+from akc_api.jev_gate_client import JevGateClient
 from akc_api.routing_runtime import RoutingRuntime
 
 logger = logging.getLogger(__name__)
@@ -158,6 +161,8 @@ class PageGateConfig:
     cap_usd_micro: int = 250_000
     envelope_id: str = "w36-page-gate"
     timeout_seconds: float = 30.0
+    opengateway_api_key: SecretStr | None = None
+    opengateway_base_url: str = "https://apis.opengateway.ai"
 
     @property
     def fingerprint(self) -> GateFingerprint:
@@ -210,6 +215,13 @@ class PageGateConfig:
                     logger.warning("w36 public-record tenant id ignored: not a UUID")
         cap = getattr(settings, "w36_gate_cap_usd_micro", 250_000)
         timeout = getattr(settings, "w36_gate_timeout_seconds", 30.0)
+        raw_key = getattr(settings, "opengateway_api_key", None)
+        if isinstance(raw_key, SecretStr):
+            api_key = raw_key if raw_key.get_secret_value().strip() else None
+        elif isinstance(raw_key, str) and raw_key.strip():
+            api_key = SecretStr(raw_key.strip())
+        else:
+            api_key = None
         return cls(
             model_revision=text("w36_gate_model_revision"),
             prompt_sha256=text("w36_gate_prompt_sha256"),
@@ -226,6 +238,11 @@ class PageGateConfig:
                 if isinstance(timeout, int | float) and not isinstance(timeout, bool)
                 else 30.0
             ),
+            opengateway_api_key=api_key,
+            opengateway_base_url=text(
+                "opengateway_base_url", "https://apis.opengateway.ai"
+            )
+            or "https://apis.opengateway.ai",
         )
 
 
@@ -264,17 +281,27 @@ async def resolve_page_gate_mode(
 
 
 def default_gate_client(config: PageGateConfig) -> GateClient | None:
-    """The production jev-omni client, once that lane lands.
+    """The production jev-omni client, or ``None`` when unconfigured.
 
-    Returns ``None`` today on purpose: the pin and calibrated thresholds
-    are frozen in the router policy, but there is no HTTP adapter in the
-    service tree yet, so an admitted page records
-    ``W36_GATE_CLIENT_UNCONFIGURED`` and stays on the champion instead of
-    this module inventing an endpoint. ``config`` is accepted so the future
-    adapter is constructed from the same operator settings.
+    No key (the default) means no client: an admitted page records
+    ``W36_GATE_CLIENT_UNCONFIGURED`` and stays on the champion. A non-https
+    base URL is likewise refused here rather than at call time, so a
+    misconfigured operator setting can never send a page image or the key
+    over plaintext. Constructing the client enables nothing by itself;
+    admission, flags, cap, and telemetry still gate every call.
     """
-    del config
-    return None
+    if config.opengateway_api_key is None:
+        return None
+    if not config.opengateway_api_key.get_secret_value().strip():
+        return None
+    if not config.opengateway_base_url.startswith("https://"):
+        logger.warning("w36 gate client refused: opengateway base url is not https")
+        return None
+    return JevGateClient(
+        api_key=config.opengateway_api_key,
+        base_url=config.opengateway_base_url,
+        timeout_seconds=config.timeout_seconds,
+    )
 
 
 def mistral_readiness(runtime: RoutingRuntime) -> tuple[bool, tuple[str, ...]]:
