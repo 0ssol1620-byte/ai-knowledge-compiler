@@ -130,8 +130,9 @@ class GateClient(Protocol):
     """One jev-omni classification call, as the policy contract expects it.
 
     The client must return the fingerprint of the call it actually made
-    (model revision and instruction hash); an unpinned response is refused
-    by ``judge_gate_response`` and the page stays on the champion.
+    (served model, instruction hash and render spec; a revision only when
+    the provider returns one); an unpinned response is refused by
+    ``judge_gate_response`` and the page stays on the champion.
     """
 
     async def classify(
@@ -265,9 +266,9 @@ async def resolve_page_gate_mode(
 def default_gate_client(config: PageGateConfig) -> GateClient | None:
     """The production jev-omni client, once that lane lands.
 
-    Returns ``None`` today on purpose: there is no pinned revision or
-    instruction hash, no provider-terms review, and no HTTP adapter in the
-    service tree, so an admitted page records
+    Returns ``None`` today on purpose: the pin and calibrated thresholds
+    are frozen in the router policy, but there is no HTTP adapter in the
+    service tree yet, so an admitted page records
     ``W36_GATE_CLIENT_UNCONFIGURED`` and stays on the champion instead of
     this module inventing an endpoint. ``config`` is accepted so the future
     adapter is constructed from the same operator settings.

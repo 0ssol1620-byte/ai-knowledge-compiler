@@ -33,7 +33,11 @@ from akc_router import (
     TenantClass,
     W36Reader,
 )
-from akc_router.page_gate import GATE_VOCABULARY_SHA256, GateFingerprint
+from akc_router.page_gate import (
+    GATE_PROMPT_SHA256,
+    GATE_VOCABULARY_SHA256,
+    GateFingerprint,
+)
 from akc_router.preflight import RiskTier
 
 TENANT_ID = uuid.UUID("11111111-1111-1111-1111-111111111111")
@@ -99,7 +103,7 @@ def _context(
 def _config(tmp_path: Path, **overrides: object) -> PageGateConfig:
     base: dict[str, object] = {
         "model_revision": "jev-omni@2026-12-13",
-        "prompt_sha256": "c" * 64,
+        "prompt_sha256": GATE_PROMPT_SHA256,
         "public_record_tenant_ids": frozenset({TENANT_ID}),
         "cap_ledger_path": tmp_path / "cap.jsonl",
         "shadow_log_path": tmp_path / "shadow.jsonl",
@@ -351,7 +355,7 @@ def test_config_from_settings_parses_only_valid_tenant_ids() -> None:
         SimpleNamespace(
             w36_public_record_tenant_ids=f"{TENANT_ID}, not-a-uuid, ",
             w36_gate_model_revision="jev-omni@2026-12-13",
-            w36_gate_prompt_sha256="c" * 64,
+            w36_gate_prompt_sha256=GATE_PROMPT_SHA256,
         )
     )
     assert config.public_record_tenant_ids == frozenset({TENANT_ID})

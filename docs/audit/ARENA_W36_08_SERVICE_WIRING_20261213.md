@@ -6,8 +6,9 @@ Mistral OCR 4 reader decided in
 (`packages/router/src/akc_router/page_gate.py`) was implemented and inert:
 nothing in `services/` called it. This change wires it into the compile path
 behind flags, with every default closed. It does **not** move any production
-traffic by itself, and it does not claim the gate is pinned, calibrated, or
-measured.
+traffic by itself. The gate pin and thresholds were calibrated and frozen
+by RTR-13 on 2026-12-13 (below); the HTTP client and operator settings are
+the remaining S1 steps, so the gate still decides nothing in production.
 
 ## Where it is wired
 
@@ -169,3 +170,18 @@ route, canary applies only when Mistral is ready, customer and private pages
 are never sent out, an unpinned gate decides nothing, unconfigured
 client/cap/telemetry means no call, a timeout books the reservation, a
 second ledger writer is refused, and settings default closed.
+
+
+## Calibration pin (RTR-13, 2026-12-13)
+
+- Served model `sionic-ai/jev-omni` matched on 570/570 calls (dev2 120 +
+  H2 450); spend about USD 0.0036 of the USD 12 cap; SEC public corpus only.
+- Pin = model id + prompt sha256
+  `d58aa7b56d79be9a4e3833771d7ed1db89341f7b3ef15e07d73a2693f5d23417` +
+  vocabulary sha256 + render `page_png_144dpi_v1`, enforced by
+  `GateFingerprint.pinned`. The API exposes no model revision, so none is
+  fabricated; `model_revision` is recorded only when actually returned.
+- Frozen thresholds: top1 >= 0.60, margin >= 0.20, `V_CLEAN` p >= 0.75,
+  image token floor 300 (measured 448-462 tokens/page), calibration config
+  sha256 `37504d426f0eee91a999a57d6a32b1d80d9626c9dcdd2e140d50f95990c7d231`,
+  enforced by `PageGatePolicy`.

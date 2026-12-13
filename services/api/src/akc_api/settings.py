@@ -154,8 +154,10 @@ class Settings(BaseSettings):
     collection_finalizer_hmac_secret: SecretStr | None = None
     external_ocr_enabled: bool = False
     private_mode: bool = True
-    # W36-08 jev-omni page gate. All defaults are closed: no pinned revision
-    # or instruction hash (an unpinned gate decides nothing), no public-record
+    # W36-08 jev-omni page gate. All defaults are closed: no instruction
+    # hash configured (an unpinned gate decides nothing; the calibrated pin
+    # lives in akc_router.page_gate and the hash must match it exactly), no
+    # public-record
     # tenant allowlist (customer documents are refused admission), and no cap
     # ledger or shadow log path (no spend and no telemetry, so no call). The
     # flags that give the gate authority live in the feature-flag table; see

@@ -19,6 +19,7 @@ from akc_router.engine import select_first_route
 from akc_router.models import ProcessingMode, Route, RouterContext
 from akc_router.page_gate import (
     ADMITTED_ARMS,
+    GATE_PROMPT_SHA256,
     GATE_VOCABULARY,
     GATE_VOCABULARY_SHA256,
     READER_REGISTRY,
@@ -139,8 +140,8 @@ def _response(
     state: GateState = GateState.SCORED,
     input_tokens: int = 1381,
     image_sha256: str | None = IMAGE_KEY,
-    revision: str | None = "jev-omni@2026-12-08",
-    prompt_sha256: str | None = "c" * 64,
+    revision: str | None = None,
+    prompt_sha256: str | None = GATE_PROMPT_SHA256,
     vocabulary_sha256: str = GATE_VOCABULARY_SHA256,
 ) -> GateResponse:
     if probabilities is None:
@@ -264,12 +265,27 @@ class TestGateContract:
         assert _judged("V_DEGRADED", probabilities=flat).margin is GateMargin.UNSURE
 
     def test_an_unpinned_gate_decides_nothing(self) -> None:
-        result = judge_gate_response(_response(revision=None))
-        assert result.state is GateState.ERROR_CONTRACT
-        assert "GATE_FINGERPRINT_UNPINNED" in result.reason_codes
-        assert "GATE_MODEL_REVISION_MISSING" in result.reason_codes
+        # No revision is required: the API does not expose one and the pin is
+        # model + prompt + vocabulary + render (RTR-13).
+        assert _judged().state is GateState.SCORED
         unpinned = judge_gate_response(_response(prompt_sha256=None))
+        assert unpinned.state is GateState.ERROR_CONTRACT
+        assert "GATE_FINGERPRINT_UNPINNED" in unpinned.reason_codes
         assert "GATE_PROMPT_SHA256_MISSING" in unpinned.reason_codes
+        drifted = judge_gate_response(_response(prompt_sha256="c" * 64))
+        assert "GATE_PROMPT_SHA256_MISMATCH" in drifted.reason_codes
+
+    def test_v_clean_needs_the_calibrated_guard(self) -> None:
+        # 0.70 clears the generic sure bar but not the V_CLEAN guard.
+        probs = {"V_CLEAN": 0.70, "V_DEGRADED": 0.20, "V_TABLE_DENSE": 0.10}
+        assert _judged("V_CLEAN", probabilities=probs).margin is GateMargin.UNSURE
+        probs = {"V_CLEAN": 0.75, "V_DEGRADED": 0.15, "V_TABLE_DENSE": 0.10}
+        assert _judged("V_CLEAN", probabilities=probs).margin is GateMargin.SURE
+
+    def test_the_token_floor_matches_measured_pages(self) -> None:
+        assert _judged(input_tokens=448).state is GateState.SCORED
+        result = judge_gate_response(_response(input_tokens=299))
+        assert "GATE_IMAGE_NOT_ATTACHED" in result.reason_codes
 
     def test_a_changed_vocabulary_is_drift_not_a_new_category(self) -> None:
         result = judge_gate_response(_response(vocabulary_sha256="d" * 64))
@@ -331,9 +347,15 @@ class TestGateContract:
                 reason_codes=("OFF_TIMEOUT",),
             )
 
-    def test_the_policy_refuses_to_call_itself_calibrated(self) -> None:
-        with pytest.raises(ValueError):
-            PageGatePolicy.model_validate({**PageGatePolicy().model_dump(), "calibrated": True})
+    def test_the_policy_is_calibrated_and_frozen(self) -> None:
+        policy = PageGatePolicy()
+        assert policy.calibrated is True
+        assert policy.sure_top1 == 0.60
+        assert policy.sure_margin == 0.20
+        assert policy.v_clean_min_p == 0.75
+        assert policy.image_token_floor == 300
+        with pytest.raises(ValueError, match="frozen RTR-13"):
+            PageGatePolicy(v_clean_min_p=0.60)
 
 
 class TestAdmission:
@@ -468,7 +490,7 @@ class TestRoutingTable:
 
     def test_a_contract_error_changes_nothing(self) -> None:
         routed = decide_page_route(
-            gate=judge_gate_response(_response(revision=None)),
+            gate=judge_gate_response(_response(prompt_sha256=None)),
             page=_scanned_page(),
             context=_context(),
         )
