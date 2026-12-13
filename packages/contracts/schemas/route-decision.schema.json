@@ -20,9 +20,6 @@
       "enum": [
         "native",
         "paddle_vl",
-        "paddle_fast",
-        "hpd_fast",
-        "unlimited_long",
         "mistral_fallback",
         "region_recovery",
         "authority_reconstruction",

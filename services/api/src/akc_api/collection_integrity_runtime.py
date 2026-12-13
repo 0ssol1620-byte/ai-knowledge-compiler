@@ -65,10 +65,8 @@ ExecutionStatus = Literal["queued", "running", "completed", "failed"]
 
 _INTERNAL_RETRY_ROUTES = frozenset(
     {
-        Route.HPD_FAST,
-        Route.PADDLE_FAST,
         Route.PADDLE_VL,
-        Route.UNLIMITED_LONG,
+        Route.MISTRAL_FALLBACK,
     }
 )
 _TERMINAL_TASK_STATES = frozenset({"completed", "failed", "dead_letter"})

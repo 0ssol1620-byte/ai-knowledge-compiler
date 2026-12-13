@@ -4225,8 +4225,6 @@ async def _archived_job_snapshot_payload(
                 "route_label": {
                     "native": "Native",
                     "paddle_vl": "OCR",
-                    "paddle_fast": "Fast",
-                    "hpd_fast": "Fast",
                     "mistral_fallback": "Fallback",
                     "unresolved": "Unresolved",
                     "quarantine": "Quarantined",
@@ -4625,8 +4623,6 @@ async def _job_snapshot_payload(
                 "route_label": {
                     "native": "Native",
                     "paddle_vl": "OCR",
-                    "paddle_fast": "Fast",
-                    "hpd_fast": "Fast",
                     "mistral_fallback": "Fallback",
                     "unresolved": "Unresolved",
                     "quarantine": "Quarantined",
@@ -5426,9 +5422,6 @@ async def retry_page(
         if page.route
         in {
             "paddle_vl",
-            "paddle_fast",
-            "hpd_fast",
-            "unlimited_long",
             "mistral_fallback",
         }
         else "paddle_vl"

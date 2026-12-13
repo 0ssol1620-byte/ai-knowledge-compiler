@@ -68,23 +68,17 @@ def test_native_gate_and_exact_difficulty() -> None:
     assert decision.expected_credits == 0.25
 
 
-def test_hpd_is_closed_by_default_and_korean_uses_paddle() -> None:
+def test_speed_mode_uses_the_primary_reader() -> None:
     scan = page_metrics()
-    speed = RouterContext(
-        mode=ProcessingMode.SPEED,
-        dominant_language="ko",
-        ready_routes=frozenset({Route.NATIVE, Route.PADDLE_VL}),
-    )
-    paddle = select_first_route(speed, scan)
-    assert paddle.route == Route.PADDLE_VL
-    assert paddle.expected_credits == 1.0
-    hpd = RouterContext(
-        mode=ProcessingMode.SPEED,
-        dominant_language="en",
-        feature_flags=FeatureFlags(hpd_enabled=True),
-        ready_routes=frozenset({Route.NATIVE, Route.PADDLE_VL, Route.HPD_FAST}),
-    )
-    assert select_first_route(hpd, scan).route == Route.HPD_FAST
+    for language in ("ko", "en"):
+        speed = RouterContext(
+            mode=ProcessingMode.SPEED,
+            dominant_language=language,
+            ready_routes=frozenset({Route.NATIVE, Route.PADDLE_VL}),
+        )
+        paddle = select_first_route(speed, scan)
+        assert paddle.route == Route.PADDLE_VL
+        assert paddle.expected_credits == 1.0
 
 
 def test_precision_and_complexity_credit_surcharges_are_additive() -> None:

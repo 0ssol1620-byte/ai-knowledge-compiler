@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 from akc_router import (
     EscalationAction,
-    FeatureFlags,
     KnowledgeRequest,
     KnowledgeResult,
     PageMetrics,
@@ -201,24 +200,15 @@ def test_remaining_escalation_outcomes_are_bounded() -> None:
         context=context,
     )
     assert accepted.action == EscalationAction.ACCEPT
-    long_result = decide_escalation(
-        current_route=Route.UNLIMITED_LONG,
-        signal=QualitySignal(passed=True, score=0.95, base_result_passed=True),
-        attempt_number=1,
-        max_attempts=1,
-        context=context,
-    )
-    assert long_result.action == EscalationAction.DISCARD_CHALLENGER
 
 
-def test_paddle_fast_requires_explicit_flag() -> None:
+def test_speed_mode_never_selects_an_excluded_reader() -> None:
     decision = select_first_route(
         RouterContext(
             mode=ProcessingMode.SPEED,
             dominant_language="ko",
-            feature_flags=FeatureFlags(paddle_fast_enabled=True),
-            ready_routes=frozenset({Route.NATIVE, Route.PADDLE_VL, Route.PADDLE_FAST}),
+            ready_routes=frozenset({Route.NATIVE, Route.PADDLE_VL}),
         ),
         page_metrics(),
     )
-    assert decision.route == Route.PADDLE_FAST
+    assert decision.route == Route.PADDLE_VL

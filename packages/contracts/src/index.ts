@@ -215,9 +215,6 @@ export interface ProcessingEvent {
 export type Route =
   | "native"
   | "paddle_vl"
-  | "paddle_fast"
-  | "hpd_fast"
-  | "unlimited_long"
   | "mistral_fallback"
   | "region_recovery"
   | "authority_reconstruction"
@@ -236,9 +233,6 @@ export type ProcessingMode =
 export type RiskTier = "normal" | "high";
 
 export interface FeatureFlags {
-  readonly hpdEnabled: boolean;
-  readonly paddleFastEnabled: boolean;
-  readonly unlimitedLongEnabled: boolean;
   readonly externalFallbackEnabled: boolean;
   readonly regionRecoveryEnabled: boolean;
   readonly authorityVerificationEnabled: boolean;

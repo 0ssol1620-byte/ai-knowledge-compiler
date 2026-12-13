@@ -579,28 +579,28 @@ def internal_fallback_policy(
     *,
     target_revision: str = "f" * 40,
     target_image_digest: str = "sha256:" + ("9" * 64),
-    target_adapter_version: str = "paddle-adapter-2.0.0",
+    target_adapter_version: str = "mistral-adapter-1.0.0",
 ) -> GpuTransitionPolicy:
     target = GpuTransitionTarget(
-        route="paddle_vl",
+        route="mistral_fallback",
         route_profile="parse_balanced_v1",
-        provider_key="paddleocr_vl_1_6",
-        endpoint_id="parser-accurate",
+        provider_key="mistral_ocr_4",
+        endpoint_id="parser-external",
         model_revision=target_revision,
         runtime_image_digest=target_image_digest,
         adapter_version=target_adapter_version,
         registry_policy_version="router-policy-1.0",
     )
     return GpuTransitionPolicy(
-        source_route="hpd_fast",
-        source_provider_key="hpd_parsing_1b",
+        source_route="paddle_vl",
+        source_provider_key="paddleocr_vl_1_6",
         router_policy_version="router-policy-1.0",
         invalid_output_fallback=target,
         oom_escalation=target,
     )
 
 
-def hpd_spec(
+def primary_spec(
     seed: Seed,
     *,
     key: str,
@@ -613,8 +613,8 @@ def hpd_spec(
         project_id=seed.project_id,
         document_id=seed.document_id,
         document_version_id=f"{seed.document_id}:v1",
-        provider_key="hpd_parsing_1b",
-        endpoint_id="parser-fast",
+        provider_key="paddleocr_vl_1_6",
+        endpoint_id="parser-balanced",
         idempotency_key=key,
         input_bucket="source",
         input_object_key=f"tenants/{seed.tenant_id}/source/input.bin",
@@ -622,9 +622,9 @@ def hpd_spec(
         output_object_key=f"tenants/{seed.tenant_id}/derived/gpu/{key}.json",
         model_revision="d" * 40,
         runtime_image_digest="sha256:" + ("8" * 64),
-        adapter_version="hpd-adapter-1.0.0",
+        adapter_version="paddle-adapter-1.0.0",
         options={
-            "route_profile": "parse_fast_v1",
+            "route_profile": "parse_balanced_v1",
             "max_output_tokens": 4096,
         },
         max_attempts=max_attempts,
@@ -1285,7 +1285,7 @@ async def test_invalid_output_uses_only_exact_enabled_registry_fallback(
     transition_policy = internal_fallback_policy()
     target = transition_policy.invalid_output_fallback
     assert target is not None
-    request = hpd_spec(
+    request = primary_spec(
         seed,
         key="gpu-invalid-fallback",
         transition_policy=transition_policy,
@@ -1425,7 +1425,7 @@ async def test_transition_budget_registry_and_unsupported_fail_closed(
 
         invalid_parent = await enqueue_gpu_invocation(
             session,
-            hpd_spec(
+            primary_spec(
                 seed,
                 key="gpu-unapproved-fallback",
                 transition_policy=transition_policy,

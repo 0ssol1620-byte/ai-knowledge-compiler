@@ -40,10 +40,8 @@ _TRANSITION_STRATEGIES = frozenset({"reduce_or_escalate", "fallback"})
 _TRANSITION_ACTIONS = frozenset({"reduce", "escalate", "fallback"})
 _TRANSITION_ROUTES = frozenset(
     {
-        "hpd_fast",
-        "paddle_fast",
         "paddle_vl",
-        "unlimited_long",
+        "mistral_fallback",
     }
 )
 _ALLOWED_OPTION_KEYS = frozenset(

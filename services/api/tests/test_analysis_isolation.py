@@ -30,7 +30,6 @@ from akc_api.models import (
     CreditLedger,
     Document,
     DocumentVersion,
-    FeatureFlag,
     GpuProviderInvocation,
     ModelRegistry,
     OutboxEvent,
@@ -1259,20 +1258,14 @@ async def test_scanned_input_fake_provider_admits_exact_inference_page_once(
         project.output_profile = {"processing_mode": "speed"}
         session.add_all(
             [
-                FeatureFlag(
-                    tenant_id=tenant_id,
-                    key="paddle_fast_route",
-                    enabled=True,
-                    rollout_percent=100,
-                ),
                 ModelRegistry(
-                    endpoint="paddle_fast_e2e",
-                    model_id="paddle_fast_e2e_model",
+                    endpoint="paddle_vl_e2e",
+                    model_id="paddle_vl_e2e_model",
                     revision="a" * 40,
                     runtime_image_digest="sha256:" + "b" * 64,
                     adapter_version="parser-adapter-1.0.0",
                     policy_version="router-scanned-e2e",
-                    benchmark_report="benchmarks/paddle-fast-e2e.json",
+                    benchmark_report="benchmarks/paddle-vl-e2e.json",
                     enabled=True,
                     canary_percent=100,
                 ),
@@ -1340,7 +1333,7 @@ async def test_scanned_input_fake_provider_admits_exact_inference_page_once(
         assert page_asset is not None
         assert page_asset.asset_type == "inference_raster"
         assert invocation.input_object_key == page_asset.storage_key
-        assert invocation.options["dpi"] == 200
+        assert invocation.options["dpi"] == 300
         result_id = "sha256:" + "c" * 64
         output_payload = {
             "ok": True,

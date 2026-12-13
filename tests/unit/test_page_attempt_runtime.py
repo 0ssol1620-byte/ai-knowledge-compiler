@@ -176,7 +176,7 @@ async def _seed_completed_visual_candidate(
     document = await session.get(Document, page.document_id)
     assert document is not None
     project.output_profile = {"processing_mode": "speed"}
-    page.route = Route.PADDLE_FAST.value
+    page.route = Route.PADDLE_VL.value
     page.preflight_metrics = {
         "router_metrics": PageMetrics(
             page_index0=0,
@@ -294,20 +294,14 @@ async def _seed_completed_visual_candidate(
         [
             *assets,
             existing,
-            FeatureFlag(
-                tenant_id=tenant.id,
-                key="paddle_fast_route",
-                enabled=True,
-                rollout_percent=100,
-            ),
             ModelRegistry(
-                endpoint="paddle_fast_ep",
-                model_id="paddle_fast_model",
+                endpoint="paddle_vl_ep",
+                model_id="paddle_vl_model",
                 revision="a" * 40,
                 runtime_image_digest="sha256:" + "b" * 64,
                 adapter_version="parser-adapter-1.0.0",
                 policy_version="router-candidate-test",
-                benchmark_report="benchmarks/paddle-fast.json",
+                benchmark_report="benchmarks/paddle-vl.json",
                 enabled=True,
                 canary_percent=100,
             ),
@@ -347,7 +341,7 @@ async def _seed_completed_visual_candidate(
         attempt_number=1,
         trigger="compile",
         initial_state=PageState.OCR_QUEUED,
-        route=Route.PADDLE_FAST.value,
+        route=Route.PADDLE_VL.value,
         route_profile="parse_fast_v1",
         route_policy_version="router-candidate-test",
         max_attempts=3,
@@ -364,8 +358,8 @@ async def _seed_completed_visual_candidate(
             document_id=document.id,
             document_version_id=f"{document.id}:v{document.active_version}",
             page_id=page.id,
-            provider_key="paddle_fast_model",
-            endpoint_id="paddle_fast_ep",
+            provider_key="paddle_vl_model",
+            endpoint_id="paddle_vl_ep",
             idempotency_key=f"visual-{attempt.id.hex}",
             input_bucket="derived",
             input_object_key=fast_asset.storage_key,
@@ -725,20 +719,14 @@ async def test_project_mode_flags_and_attested_registry_drive_route(
     project.output_profile = {"processing_mode": "speed"}
     session.add_all(
         [
-            FeatureFlag(
-                tenant_id=tenant.id,
-                key="paddle_fast_route",
-                enabled=True,
-                rollout_percent=100,
-            ),
             ModelRegistry(
-                endpoint="paddle_fast_ep",
-                model_id="paddle_fast_model",
+                endpoint="paddle_vl_ep",
+                model_id="paddle_vl_model",
                 revision="a" * 40,
                 runtime_image_digest="sha256:" + "b" * 64,
                 adapter_version="parser-adapter-1.0.0",
                 policy_version="router-attested-test",
-                benchmark_report="benchmarks/paddle-fast.json",
+                benchmark_report="benchmarks/paddle-vl.json",
                 enabled=True,
                 canary_percent=100,
             ),
@@ -751,7 +739,7 @@ async def test_project_mode_flags_and_attested_registry_drive_route(
         project_id=project.id,
     )
     assert runtime.context.mode == ProcessingMode.SPEED
-    assert Route.PADDLE_FAST in runtime.context.ready_routes
+    assert Route.PADDLE_VL in runtime.context.ready_routes
     decision = select_first_route(
         runtime.context,
         PageMetrics(
@@ -781,8 +769,8 @@ async def test_project_mode_flags_and_attested_registry_drive_route(
             suspected_prompt_injection=False,
         ),
     )
-    assert decision.route == Route.PADDLE_FAST
-    assert runtime.provider_for(Route.PADDLE_FAST) is not None
+    assert decision.route == Route.PADDLE_VL
+    assert runtime.provider_for(Route.PADDLE_VL) is not None
 
 
 async def test_visual_compile_enqueues_durable_attempt_without_reopening_page(
@@ -792,7 +780,7 @@ async def test_visual_compile_enqueues_durable_attempt_without_reopening_page(
     document = await session.get(Document, page.document_id)
     assert document is not None
     project.output_profile = {"processing_mode": "speed"}
-    page.route = "paddle_fast"
+    page.route = "paddle_vl"
     page.preflight_metrics = {
         "router_metrics": PageMetrics(
             page_index0=0,
@@ -858,7 +846,7 @@ async def test_visual_compile_enqueues_durable_attempt_without_reopening_page(
     raster_sha = hashlib.sha256(raster).hexdigest()
     raster_key = (
         f"tenants/{tenant.id}/projects/{project.id}/documents/"
-        f"{document.id}/pages/1/inference-200.png"
+        f"{document.id}/pages/1/inference-300.png"
     )
     page_asset = PageAsset(
         tenant_id=tenant.id,
@@ -869,9 +857,9 @@ async def test_visual_compile_enqueues_durable_attempt_without_reopening_page(
         metadata_json={
             "content_type": "image/png",
             "size_bytes": len(raster),
-            "width": 1200,
-            "height": 1600,
-            "dpi": 200,
+            "width": 1800,
+            "height": 2400,
+            "dpi": 300,
             "colorspace": "RGB",
             "page_index0": 0,
             "source_sha256": source.sha256,
@@ -921,20 +909,14 @@ async def test_visual_compile_enqueues_durable_attempt_without_reopening_page(
             page_asset,
             stale_machine_block,
             locked_user_block,
-            FeatureFlag(
-                tenant_id=tenant.id,
-                key="paddle_fast_route",
-                enabled=True,
-                rollout_percent=100,
-            ),
             ModelRegistry(
-                endpoint="paddle_fast_ep",
-                model_id="paddle_fast_model",
+                endpoint="paddle_vl_ep",
+                model_id="paddle_vl_model",
                 revision="a" * 40,
                 runtime_image_digest="sha256:" + "b" * 64,
                 adapter_version="parser-adapter-1.0.0",
                 policy_version="router-attested-test",
-                benchmark_report="benchmarks/paddle-fast.json",
+                benchmark_report="benchmarks/paddle-vl.json",
                 enabled=True,
                 canary_percent=100,
             ),
@@ -983,11 +965,11 @@ async def test_visual_compile_enqueues_durable_attempt_without_reopening_page(
     assert invocation.input_sha256 == raster_sha
     assert invocation.options["artifact_contract"] == VISUAL_ARTIFACT_CONTRACT
     assert invocation.options["page_index0"] == 0
-    assert invocation.options["page_width_px"] == 1200
-    assert invocation.options["page_height_px"] == 1600
+    assert invocation.options["page_width_px"] == 1800
+    assert invocation.options["page_height_px"] == 2400
     assert invocation.options["input_size_bytes"] == len(raster)
     assert invocation.options["page_asset_id"] == str(page_asset.id)
-    assert invocation.options["dpi"] == 200
+    assert invocation.options["dpi"] == 300
     assert invocation.options["colorspace"] == "RGB"
     assert invocation.options["orientation_classify"] is False
     assert invocation.options["unwarp"] is False
@@ -1090,8 +1072,8 @@ async def test_visual_compile_enqueues_durable_attempt_without_reopening_page(
             result,
             page_id=page.id,
             page_index0=0,
-            page_width_px=1200,
-            page_height_px=1600,
+            page_width_px=1800,
+            page_height_px=2400,
             input_size_bytes=len(raster),
         ),
     }
@@ -1436,7 +1418,7 @@ def test_inference_raster_resource_bounds_fail_closed(
     ("action", "route"),
     [
         (EscalationAction.DISCARD_CHALLENGER, None),
-        (EscalationAction.RETRY, Route.PADDLE_FAST),
+        (EscalationAction.RETRY, Route.PADDLE_VL),
         (EscalationAction.ESCALATE, Route.PADDLE_VL),
     ],
 )

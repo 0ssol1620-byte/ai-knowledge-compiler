@@ -33,7 +33,7 @@ from akc_router.preflight import PageMetrics, RiskTier
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-ALL_READY = frozenset({Route.PADDLE_VL, Route.OVIS_VL, Route.INFINITY_FLASH})
+ALL_READY = frozenset({Route.PADDLE_VL, Route.MISTRAL_FALLBACK})
 
 
 def _digest(relative: str) -> str:
@@ -116,30 +116,17 @@ class TestArtifactBinding:
 
 
 class TestSelection:
-    @pytest.mark.parametrize(
-        ("element", "expected_peer", "expected_rate"),
-        [
-            (ParseElement.TEXT, "ovis", 0.439873),
-            (ParseElement.FORMULA, "flash", 0.151899),
-            (ParseElement.TABLE, "ovis", 0.222222),
-            (ParseElement.READING_ORDER, "ovis", 0.188889),
-        ],
-    )
-    def test_picks_the_measured_winner_for_each_element(
-        self,
-        element: ParseElement,
-        expected_peer: str,
-        expected_rate: float,
-    ) -> None:
-        """Formula is the row that makes the table worth having: it is not ovis."""
-        measurement = select_cross_check_peer(
-            baseline=Route.PADDLE_VL,
-            element=element,
-            ready_routes=ALL_READY,
-        )
-        assert measurement is not None
-        assert measurement.peer == expected_peer
-        assert measurement.rescue_rate == pytest.approx(expected_rate, abs=5e-7)
+    def test_no_measured_peer_is_dispatchable_under_current_policy(self) -> None:
+        """Excluded second readers stay in the evidence table, never servable."""
+        for element in ParseElement:
+            assert (
+                select_cross_check_peer(
+                    baseline=Route.PADDLE_VL,
+                    element=element,
+                    ready_routes=ALL_READY,
+                )
+                is None
+            )
 
     def test_rows_are_ordered_so_the_first_match_is_the_strongest(self) -> None:
         for element in ParseElement:
@@ -157,7 +144,7 @@ class TestSelection:
         )
 
     def test_returns_nothing_for_a_baseline_the_campaign_never_measured(self) -> None:
-        for route in (Route.NATIVE, Route.HPD_FAST, Route.UNLIMITED_LONG):
+        for route in (Route.NATIVE, Route.MISTRAL_FALLBACK):
             assert (
                 select_cross_check_peer(
                     baseline=route,
@@ -221,7 +208,7 @@ class TestDecisionContract:
                 require_cross_check=True,
                 max_attempts=2,
                 policy_version="test",
-                cross_check_route=Route.OVIS_VL,
+                cross_check_route=Route.MISTRAL_FALLBACK,
             )
 
     def test_a_route_cannot_check_itself(self) -> None:
@@ -250,29 +237,20 @@ class TestDecisionContract:
                 require_cross_check=False,
                 max_attempts=2,
                 policy_version="test",
-                cross_check_route=Route.OVIS_VL,
+                cross_check_route=Route.MISTRAL_FALLBACK,
                 cross_check_element="text",
             )
 
 
 class TestEngine:
-    def test_names_the_peer_when_one_is_servable(self) -> None:
+    def test_excluded_peers_are_never_named(self) -> None:
         decision = select_first_route(_context(ALL_READY), _page())
         assert decision.route is Route.PADDLE_VL
         assert decision.require_cross_check is True
-        assert decision.cross_check_route is Route.OVIS_VL
-        assert decision.cross_check_element == "text"
-        assert "cross_check_peer_measured" in decision.reason_codes
+        assert decision.cross_check_route is None
+        assert "cross_check_peer_unavailable" in decision.reason_codes
         assert "cross_check_route" not in decision.model_dump()
         assert "cross_check_element" not in decision.model_dump()
-
-    def test_a_formula_page_gets_the_formula_winner_not_the_text_one(self) -> None:
-        decision = select_first_route(
-            _context(ALL_READY),
-            _page(formula_density=0.6, table_density=0.05),
-        )
-        assert decision.cross_check_route is Route.INFINITY_FLASH
-        assert decision.cross_check_element == "formula"
 
     def test_says_the_peer_is_unavailable_rather_than_substituting_one(self) -> None:
         decision = select_first_route(_context(frozenset({Route.PADDLE_VL})), _page())

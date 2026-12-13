@@ -29,9 +29,6 @@ from .preflight import (
 _OCR_ROUTES = frozenset(
     {
         Route.PADDLE_VL,
-        Route.PADDLE_FAST,
-        Route.HPD_FAST,
-        Route.UNLIMITED_LONG,
         Route.MISTRAL_FALLBACK,
         Route.REGION_RECOVERY,
     }
@@ -153,53 +150,6 @@ def select_first_route(context: RouterContext, page: PageMetrics) -> RouteDecisi
                 ),
                 requires_visual_parse=native_requires_visual_cross_check(page),
                 require_cross_check=high_risk or native_requires_visual_cross_check(page),
-                max_attempts=2,
-                policy_version=context.policy_version,
-            ),
-            context=context,
-            page=page,
-        )
-
-    language = (context.dominant_language or "").casefold()
-    if (
-        context.feature_flags.hpd_enabled
-        and context.mode == ProcessingMode.SPEED
-        and language in {"en", "zh", "zh-cn", "zh-tw"}
-        and preflight_difficulty(page) < 65
-        and page.handwriting_probability < 0.2
-    ):
-        return _require_ready_route(
-            RouteDecision(
-                route=Route.HPD_FAST,
-                route_profile=profile,
-                reason_codes=("speed_mode", "supported_language", "hpd_eligible"),
-                expected_credits=estimate_route_credits(
-                    Route.HPD_FAST,
-                    context=context,
-                    page=page,
-                ),
-                requires_visual_parse=True,
-                require_cross_check=high_risk,
-                max_attempts=2,
-                policy_version=context.policy_version,
-            ),
-            context=context,
-            page=page,
-        )
-
-    if context.feature_flags.paddle_fast_enabled and context.mode == ProcessingMode.SPEED:
-        return _require_ready_route(
-            RouteDecision(
-                route=Route.PADDLE_FAST,
-                route_profile=profile,
-                reason_codes=("speed_mode", "paddle_fast_enabled"),
-                expected_credits=estimate_route_credits(
-                    Route.PADDLE_FAST,
-                    context=context,
-                    page=page,
-                ),
-                requires_visual_parse=True,
-                require_cross_check=high_risk,
                 max_attempts=2,
                 policy_version=context.policy_version,
             ),
@@ -329,17 +279,6 @@ def decide_escalation(
             policy_version=context.policy_version,
         )
 
-    if current_route == Route.UNLIMITED_LONG:
-        return EscalationDecision(
-            action=EscalationAction.DISCARD_CHALLENGER,
-            reason_codes=(
-                "long_document_result_is_comparison_only",
-                "base_result_retained",
-            ),
-            attempt_number=attempt_number,
-            policy_version=context.policy_version,
-        )
-
     if current_route not in context.ready_routes:
         return EscalationDecision(
             action=EscalationAction.UNRESOLVED,
@@ -388,7 +327,7 @@ def decide_escalation(
             policy_version=context.policy_version,
         )
 
-    if current_route in {Route.NATIVE, Route.HPD_FAST, Route.PADDLE_FAST}:
+    if current_route == Route.NATIVE:
         if Route.PADDLE_VL not in context.ready_routes:
             return EscalationDecision(
                 action=EscalationAction.UNRESOLVED,

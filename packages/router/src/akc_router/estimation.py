@@ -281,10 +281,7 @@ class LearnedRouterShadowRecord(ContractModel):
 
 _CREDIT_QUANTILES: Mapping[Route, tuple[float, float]] = {
     Route.NATIVE: (0.25, 0.35),
-    Route.PADDLE_FAST: (0.85, 1.20),
-    Route.HPD_FAST: (0.90, 1.25),
     Route.PADDLE_VL: (1.25, 1.80),
-    Route.UNLIMITED_LONG: (1.45, 2.10),
     Route.MISTRAL_FALLBACK: (1.75, 2.60),
     # Recovery routes are real billable work.  They must never inherit the
     # terminal-state zero-cost default used by unresolved/quarantine.
@@ -293,10 +290,7 @@ _CREDIT_QUANTILES: Mapping[Route, tuple[float, float]] = {
 }
 _SECONDS_QUANTILES: Mapping[Route, tuple[float, float]] = {
     Route.NATIVE: (0.06, 0.18),
-    Route.PADDLE_FAST: (0.65, 1.50),
-    Route.HPD_FAST: (0.75, 1.70),
     Route.PADDLE_VL: (1.80, 4.20),
-    Route.UNLIMITED_LONG: (2.40, 6.50),
     Route.MISTRAL_FALLBACK: (2.10, 5.50),
     Route.REGION_RECOVERY: (4.00, 12.00),
     Route.AUTHORITY_RECONSTRUCTION: (1.00, 5.00),
