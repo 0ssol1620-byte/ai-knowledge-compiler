@@ -128,8 +128,7 @@ _ATTESTATION_ERRORS = frozenset(
 )
 _APPROVED_INTERNAL_TRANSITIONS = frozenset(
     {
-        ("hpd_fast", "paddle_vl"),
-        ("paddle_fast", "paddle_vl"),
+        ("paddle_vl", "mistral_fallback"),
     }
 )
 _SYSTEM_RANDOM = random.SystemRandom()

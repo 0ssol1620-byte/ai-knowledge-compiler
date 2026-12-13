@@ -100,7 +100,7 @@ async def _seed_region(database: Database) -> dict[str, uuid.UUID | str]:
             document_id=document.id,
             page_number=1,
             status="COMPLETED",
-            route="paddle_fast",
+            route="paddle_vl",
         )
         session.add_all((collection_file, page))
         await session.flush()
@@ -122,7 +122,7 @@ async def _seed_region(database: Database) -> dict[str, uuid.UUID | str]:
             attempt_number=1,
             trigger="analysis",
             status="COMPLETED",
-            route="paddle_fast",
+            route="paddle_vl",
             route_profile="default",
             route_policy_version="v4-test",
             completed_at=page.updated_at,
@@ -216,7 +216,7 @@ async def test_region_output_promotes_without_overwriting_page_or_block(tmp_path
             assert block is not None and block.normalized_text == scope["original"]
             assert block.content_hash == scope["content_hash"]
             assert block.revision == 1
-            assert page is not None and page.route == "paddle_fast"
+            assert page is not None and page.route == "paddle_vl"
             assert region is not None and region.status == "auto_repaired"
             page_attempt = await session.get(PageAttempt, scope["page_attempt_id"])
             assert page_attempt is not None

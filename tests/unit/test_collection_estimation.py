@@ -238,7 +238,7 @@ def test_learned_router_shadow_is_structurally_zero_authority() -> None:
         challenger_revision="learned-v1",
         evidence_sha256="c" * 64,
         champion_route_mix={Route.NATIVE.value: 1.0},
-        challenger_route_mix={Route.PADDLE_FAST.value: 1.0},
+        challenger_route_mix={Route.PADDLE_VL.value: 1.0},
         calibration_observations=1_000,
     )
     assert shadow.authority == "zero"

@@ -64,8 +64,6 @@ from akc_api.credit_policy import (
 from akc_api.feature_flags import CHART_DESCRIPTION_FLAG, feature_enabled
 from akc_api.gpu_jobs import (
     GpuInvocationSpec,
-    GpuTransitionPolicy,
-    GpuTransitionTarget,
     enqueue_gpu_invocation,
 )
 from akc_api.knowledge_gpu import (
@@ -1981,36 +1979,7 @@ async def _enqueue_visual_page(
         region_bbox = integrity_region_bbox(job)
         if region_bbox is not None:
             integrity_options["bbox1000"] = region_bbox
-    transition_policy: GpuTransitionPolicy | None = None
-    fallback_route = (
-        None
-        if job.job_type == "collection_integrity_retry"
-        else {
-            Route.HPD_FAST: (Route.PADDLE_VL, "parse_balanced_v1"),
-            Route.PADDLE_FAST: (Route.PADDLE_VL, "parse_balanced_v1"),
-        }.get(route)
-    )
-    if fallback_route is not None:
-        target_route, target_profile = fallback_route
-        target_binding = runtime.provider_for(target_route)
-        if target_binding is not None and target_route in runtime.context.ready_routes:
-            target = GpuTransitionTarget(
-                route=target_route.value,
-                route_profile=target_profile,
-                provider_key=target_binding.model_id,
-                endpoint_id=target_binding.endpoint_id,
-                model_revision=target_binding.model_revision,
-                runtime_image_digest=target_binding.runtime_image_digest,
-                adapter_version=target_binding.adapter_version,
-                registry_policy_version=target_binding.policy_version,
-            )
-            transition_policy = GpuTransitionPolicy(
-                source_route=route.value,
-                source_provider_key=binding.model_id,
-                router_policy_version=runtime.context.policy_version,
-                invalid_output_fallback=target,
-                oom_escalation=target,
-            )
+    transition_policy = None
     invocation = await enqueue_gpu_invocation(
         session,
         GpuInvocationSpec(

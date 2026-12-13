@@ -1613,8 +1613,8 @@ async def test_model_promotion_rollback_and_retirement_are_atomic_and_audited(
             canary_percent=0,
         )
         disposable = ModelRegistry(
-            endpoint="paddle_fast_disposable",
-            model_id="paddle-fast-disposable",
+            endpoint="paddle_vl_disposable",
+            model_id="paddle-vl-disposable",
             revision="e" * 40,
             runtime_image_digest="sha256:" + "3" * 64,
             adapter_version="parser-adapter-1.0.0",

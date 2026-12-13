@@ -281,7 +281,7 @@ def _recovery_selection() -> dict[str, Any]:
 
 
 def _routing() -> dict[str, Any]:
-    ready = frozenset({Route.NATIVE, Route.PADDLE_VL, Route.HPD_FAST, Route.MISTRAL_FALLBACK})
+    ready = frozenset({Route.NATIVE, Route.PADDLE_VL, Route.MISTRAL_FALLBACK})
     native = _page(
         native_text_chars=500,
         native_word_count=100,
@@ -300,13 +300,12 @@ def _routing() -> dict[str, Any]:
     decisions.append(("scan", Route.PADDLE_VL.value, scan_route))
     decisions.append(
         (
-            "speed_hpd",
-            Route.HPD_FAST.value,
+            "speed_scan",
+            Route.PADDLE_VL.value,
             select_first_route(
                 RouterContext(
                     mode=ProcessingMode.SPEED,
                     dominant_language="en",
-                    feature_flags=FeatureFlags(hpd_enabled=True),
                     ready_routes=ready,
                 ),
                 _page(image_coverage=0.8),

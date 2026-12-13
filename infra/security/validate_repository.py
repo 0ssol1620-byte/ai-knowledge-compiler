@@ -146,8 +146,6 @@ def validate_feature_defaults(errors: list[str]) -> None:
         errors.append("model recipes must default external processing to false")
     flags = recipes.get("feature_flags") or {}
     for name in (
-        "hpd_fast_route",
-        "unlimited_long_doc",
         "external_mistral_fallback",
         "external_precision_api",
         "url_ingest_enabled",

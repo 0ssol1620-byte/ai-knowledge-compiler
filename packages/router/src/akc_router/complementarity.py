@@ -227,16 +227,13 @@ MEASURED_RESCUES: tuple[RescueMeasurement, ...] = tuple(
     for element, baseline, peer, rate, wrong, pages, both in _MEASURED_ROWS
 )
 
-#: Arena model keys that this router can actually dispatch to. ``deepseek``,
-#: ``glm`` and ``opus`` were measured and are deliberately absent: glm_ocr stayed
-#: reference-only, opus5 is a hosted subscription rather than a self-hosted route
-#: and carries its own external-transfer consent, and deepseek never wins a
-#: column. Their rows stay in MEASURED_RESCUES so the evidence is whole; a future
-#: route only has to appear here.
+#: Arena model keys that this router can actually dispatch to. The
+#: 2026-12-08 policy (jev-omni gate + Mistral OCR 4, nothing else) excluded
+#: every measured second reader, so no peer is dispatchable: the rows stay in
+#: MEASURED_RESCUES so the evidence is whole, and ``select_cross_check_peer``
+#: returns ``None`` until a policy-admitted reader is measured.
 ARENA_MODEL_ROUTES: dict[str, Route] = {
     "paddle": Route.PADDLE_VL,
-    "ovis": Route.OVIS_VL,
-    "flash": Route.INFINITY_FLASH,
 }
 
 ROUTE_ARENA_MODELS: dict[Route, str] = {route: model for model, route in ARENA_MODEL_ROUTES.items()}

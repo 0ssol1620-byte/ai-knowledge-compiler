@@ -38,16 +38,10 @@ MODE_PROFILE: dict[ProcessingMode, RouteProfile] = {
 
 class Route(StrEnum):
     NATIVE = "native"
+    # Interim primary until the Mistral OCR 4 wiring lands; the 2026-12-08
+    # policy admits jev-omni + Mistral OCR 4 and nothing else, so the former
+    # HPD/PaddleFast/Unlimited/Ovis/Infinity routes were removed.
     PADDLE_VL = "paddle_vl"
-    PADDLE_FAST = "paddle_fast"
-    HPD_FAST = "hpd_fast"
-    # Added 2026-09-23 so the router can name the second readers the
-    # complementarity study measured. Neither is servable until a model_registry
-    # row carries its revision and image digest; until then `ready_routes` never
-    # contains them and every decision that would pick one falls closed.
-    OVIS_VL = "ovis_vl"
-    INFINITY_FLASH = "infinity_flash"
-    UNLIMITED_LONG = "unlimited_long"
     MISTRAL_FALLBACK = "mistral_fallback"
     REGION_RECOVERY = "region_recovery"
     AUTHORITY_RECONSTRUCTION = "authority_reconstruction"
@@ -56,11 +50,6 @@ class Route(StrEnum):
 
 
 class FeatureFlags(ContractModel):
-    hpd_enabled: bool = False
-    paddle_fast_enabled: bool = False
-    ovis_vl_enabled: bool = False
-    infinity_flash_enabled: bool = False
-    unlimited_long_enabled: bool = False
     external_fallback_enabled: bool = False
     region_recovery_enabled: bool = False
     authority_verification_enabled: bool = False

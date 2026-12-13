@@ -2210,13 +2210,8 @@ def _route_for_page(page: Page) -> Route:
     aliases = {
         "native_text": Route.NATIVE,
         "native": Route.NATIVE,
-        "paddle": Route.PADDLE_FAST,
-        "paddle_fast": Route.PADDLE_FAST,
-        "hpd": Route.HPD_FAST,
-        "hpd_fast": Route.HPD_FAST,
+        "paddle": Route.PADDLE_VL,
         "paddle_vl": Route.PADDLE_VL,
-        "unlimited": Route.UNLIMITED_LONG,
-        "unlimited_long": Route.UNLIMITED_LONG,
         "mistral": Route.MISTRAL_FALLBACK,
         "mistral_fallback": Route.MISTRAL_FALLBACK,
         "region_recovery": Route.REGION_RECOVERY,
@@ -3028,7 +3023,7 @@ def _image_static_extraction(raw: bytes) -> tuple[list[dict[str, Any]], dict[str
             "width_pt": width_pt,
             "height_pt": height_pt,
             "rotation": rotation,
-            "route": "paddle_fast",
+            "route": "paddle_vl",
             "metrics": metrics,
         }
     ]

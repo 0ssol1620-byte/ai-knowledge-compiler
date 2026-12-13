@@ -114,22 +114,11 @@ def _registry_route(row: ModelRegistry) -> Route | None:
     identity = f"{row.endpoint} {row.model_id}".casefold().replace("-", "_")
     if "mistral" in identity:
         return Route.MISTRAL_FALLBACK
-    if "unlimited" in identity or "long_ocr" in identity:
-        return Route.UNLIMITED_LONG
-    if "hpd" in identity:
-        return Route.HPD_FAST
-    if "paddle" in identity and "fast" in identity:
-        return Route.PADDLE_FAST
     if "paddle" in identity and ("vl" in identity or "ocr" in identity):
         return Route.PADDLE_VL
-    # Added 2026-09-23 with the complementarity table. These two are second
-    # readers rather than first ones: `select_cross_check_peer` names them, and
-    # they only become selectable once a registry row carries a revision and an
-    # image digest like any other route.
-    if re.search(r"(?<![a-z0-9])(?:ovisocr2|ovis_vl)(?![a-z0-9])", identity):
-        return Route.OVIS_VL
-    if re.search(r"(?<![a-z0-9])infinity_parser2_flash(?![a-z0-9])", identity):
-        return Route.INFINITY_FLASH
+    # Excluded readers (HPD, PaddleFast, Unlimited, Ovis, Infinity, MinerU)
+    # deliberately map to no route: a registry row naming one is not an
+    # approved route and fails closed.
     return None
 
 
@@ -171,16 +160,6 @@ def validate_registry_binding(row: ModelRegistry) -> ProviderBinding:
 
 def _route_enabled(route: Route, flags: FeatureFlags, *, external_allowed: bool) -> bool:
     """A ready registry recipe does not by itself authorize tenant traffic."""
-    if route == Route.HPD_FAST:
-        return bool(flags.hpd_enabled)
-    if route == Route.PADDLE_FAST:
-        return bool(flags.paddle_fast_enabled)
-    if route == Route.OVIS_VL:
-        return bool(flags.ovis_vl_enabled)
-    if route == Route.INFINITY_FLASH:
-        return bool(flags.infinity_flash_enabled)
-    if route == Route.UNLIMITED_LONG:
-        return bool(flags.unlimited_long_enabled)
     if route == Route.MISTRAL_FALLBACK:
         return bool(flags.external_fallback_enabled) and external_allowed
     return True
@@ -276,11 +255,6 @@ async def load_routing_runtime(
         and mode != ProcessingMode.PRIVATE
     )
     flags = FeatureFlags(
-        hpd_enabled=effective_flags.get("hpd_fast_route", False),
-        paddle_fast_enabled=effective_flags.get("paddle_fast_route", False),
-        ovis_vl_enabled=effective_flags.get("ovis_vl_second_reader", False),
-        infinity_flash_enabled=effective_flags.get("infinity_flash_second_reader", False),
-        unlimited_long_enabled=effective_flags.get("unlimited_long_doc", False),
         external_fallback_enabled=effective_flags.get(
             "external_mistral_fallback",
             False,
