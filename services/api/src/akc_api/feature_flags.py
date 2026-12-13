@@ -15,6 +15,14 @@ from akc_api.models import FeatureFlag
 ONTOLOGY_EXPORT_FLAG = "ontology_export"
 EXISTING_VAULT_MERGE_FLAG = "existing_vault_merge"
 CHART_DESCRIPTION_FLAG = "chart_description"
+# W36-08 jev-omni page gate (docs/audit/ARENA_W36_08_ROUTER_DECISION_20261208.md).
+# Both rows are absent by default, which is OFF: the deterministic champion
+# decides and nothing is sent out. The shadow flag (S1) only records what the
+# gate would have done; the canary flag (S2) applies it inside its rollout
+# cohort. Rollback is one flag: disable the canary row and the next job is
+# back to shadow/off with no deploy.
+PAGE_GATE_SHADOW_FLAG = "w36_page_gate_shadow"
+PAGE_GATE_CANARY_FLAG = "w36_page_gate_canary"
 
 
 def cohort_enabled(

@@ -154,6 +154,25 @@ class Settings(BaseSettings):
     collection_finalizer_hmac_secret: SecretStr | None = None
     external_ocr_enabled: bool = False
     private_mode: bool = True
+    # W36-08 jev-omni page gate. All defaults are closed: no pinned revision
+    # or instruction hash (an unpinned gate decides nothing), no public-record
+    # tenant allowlist (customer documents are refused admission), and no cap
+    # ledger or shadow log path (no spend and no telemetry, so no call). The
+    # flags that give the gate authority live in the feature-flag table; see
+    # akc_api.page_gate_runtime.
+    w36_gate_model_revision: str = ""
+    w36_gate_prompt_sha256: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+    w36_gate_render_spec: str = "page_png_144dpi_v1"
+    w36_public_record_tenant_ids: str = ""
+    w36_gate_region_known: bool = False
+    w36_gate_cap_ledger_path: Path | None = None
+    w36_gate_shadow_log_path: Path | None = None
+    w36_gate_cap_usd_micro: int = Field(default=250_000, ge=1, le=10_000_000)
+    w36_gate_envelope_id: str = Field(
+        default="w36-page-gate",
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{1,80}$",
+    )
+    w36_gate_timeout_seconds: float = Field(default=30.0, ge=1.0, le=120.0)
     training_opt_in_default: bool = False
     default_retention_days: int = Field(default=7, ge=0, le=3650)
     event_retention_days: int = Field(default=7, ge=1, le=365)
