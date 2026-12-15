@@ -33,8 +33,7 @@ from .test_product_core_bridge import RELEASE, _document, _request, _sha
 BASELINE = Path(__file__).with_name("product_core_prefix_digests.json")
 NVIDIA = (
     "NVIDIA CORPORATION (Exact name of registrant as specified in its charter)",
-    "NVIDIA Corporation (“NVIDIA”, “we”, “us”, “our”) designs "
-    "accelerated computing platforms.",
+    "NVIDIA Corporation (“NVIDIA”, “we”, “us”, “our”) designs accelerated computing platforms.",
     "We utilize foundries, such as Taiwan Semiconductor Manufacturing Company Limited, or TSMC, "
     "and Samsung Electronics Co., Ltd., or Samsung, to produce our semiconductor wafers.",
     "We purchase memory from SK Hynix Inc., Micron Technology, Inc., and Samsung Electronics "
