@@ -1,0 +1,32 @@
+{
+  "contradiction": {
+    "knowledgeModel": "sha256:f67c08b7d87272383277610b623f91bb9bc7c48fc18e2880c8453a74dcbb4f12",
+    "manifest": "sha256:0a6757cf687ead18fd90ff20ab5680647f61ab3aabe3c0eed23e059b14742cbb",
+    "response": "sha256:57c990f05f9ad44c4f95cd12b3645ee53b6715e5cbdc03a226a5ed87a2df7cc2"
+  },
+  "entity_incremental": {
+    "knowledgeModel": "sha256:43477974cb4b64a68c2187ed67e49c35c37e12faa7536d1dde6713dfbc0d1052",
+    "manifest": "sha256:8cb6aafe323afa1d1d2cad59501f94a98d06d252cb1a4ab5c559574d2aa8fc1c",
+    "response": "sha256:b74bc10fea4bf682b4c2bb444d1d6c6243c09534852c97e36f34204cc4ca7d1a"
+  },
+  "entity_with_two_claims": {
+    "knowledgeModel": "sha256:25e922f43af2854dcc95a8c69ddb2047a7d47d868459da14daf6b5f3557b2393",
+    "manifest": "sha256:d4702c53c615fc93bc89b3f18878b43232db41fc41af0d7e542eebfce45790ec",
+    "response": "sha256:20546f003faa06578f8aefd549c4027d06becf8edb253f98a643e435ae2c8ffe"
+  },
+  "fragmented": {
+    "knowledgeModel": "sha256:cc7d9073c3b14bc7e2bb0eb6e7e526ba1e777175247d91758b570c2d408689b3",
+    "manifest": "sha256:8cac2707a0f56e58d77dc7441dfa13c65ae3d19061cfc6203357f0c2bb609143",
+    "response": "sha256:ddab0dcd17038a53e797231c8e0559ad92942d1e5b19a25226848d0a9e926d04"
+  },
+  "supply_chain_relations": {
+    "knowledgeModel": "sha256:205e67ede557dbaeaacd3c1b7796c53670e501c3f38d61478150ab5a88b81bd1",
+    "manifest": "sha256:da43f252bff30f266b6c51b14e74a8f1dd7d4cddf29d6e9ad2e0b43ded80d673",
+    "response": "sha256:dd788d884f01344d4655e3acee069d9a960f288f94eb38048e1c6aa7b09c001b"
+  },
+  "two_documents": {
+    "knowledgeModel": "sha256:306c35282624cfdcfc0dea01890a5e6c77d8a21dab4d1fb620ea989388ead414",
+    "manifest": "sha256:be388aa880c57530f7f11fbf5080ff4713e5e9f0191562391e44c0663e0a5fd7",
+    "response": "sha256:42498a722ccb98c4401564546b5fd6405c0f3bcfd9f8c4b6e3f2bd5f570f5d51"
+  }
+}
