@@ -6,7 +6,14 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from akc_cir.base import ContractModel, Sha256
-from akc_cir.models import BBox1000, BlockType
+from akc_cir.models import (
+    BBox1000,
+    BlockType,
+    NativeTextAnchor,
+    PdfRegionAnchor,
+    SourceAnchor,
+    is_absent,
+)
 from pydantic import Field, StringConstraints, field_validator, model_validator
 
 PRODUCT_CORE_REQUEST_SCHEMA = "tavonel.product_core.compile_request.v2"
@@ -26,21 +33,39 @@ BlueprintId = Literal[
 
 class ProductCoreRegion(ContractModel):
     region_id: Identifier
-    page_index0: Annotated[int, Field(ge=0)]
-    page_number1: Annotated[int, Field(ge=1)]
+    page_index0: Annotated[int, Field(ge=0)] | None = Field(default=None, exclude_if=is_absent)
+    page_number1: Annotated[int, Field(ge=1)] | None = Field(default=None, exclude_if=is_absent)
     order: Annotated[int, Field(ge=0)]
     block_type: BlockType = BlockType.PARAGRAPH
     text: Annotated[str, Field(min_length=1, max_length=200_000)]
     bbox1000: BBox1000 | None = None
+    anchor: SourceAnchor | None = Field(default=None, exclude_if=is_absent)
     native_object_id: Identifier | None = None
     confidence: Annotated[float, Field(ge=0, le=1)] | None = None
     authority: Annotated[str, Field(min_length=1, max_length=80)] = "informal"
 
     @model_validator(mode="after")
-    def bind_page_number(self) -> ProductCoreRegion:
+    def bind_location(self) -> ProductCoreRegion:
+        """Either a PDF page (optionally restated as `pdf_region`) or a native anchor."""
+        if self.native_anchor is not None:
+            if (self.page_index0, self.page_number1, self.bbox1000) != (None, None, None):
+                raise ValueError("a native text region carries no page and no bbox1000")
+            return self
+        if self.page_index0 is None or self.page_number1 is None:
+            raise ValueError("a region needs pageIndex0 and pageNumber1, or a native text anchor")
         if self.page_number1 != self.page_index0 + 1:
             raise ValueError("pageNumber1 must equal pageIndex0 + 1")
+        if isinstance(self.anchor, PdfRegionAnchor) and (
+            (self.anchor.page_index0, self.anchor.page_number1, self.anchor.bbox1000)
+            != (self.page_index0, self.page_number1, self.bbox1000)
+        ):
+            raise ValueError("pdf_region anchor disagrees with the region page fields")
         return self
+
+    @property
+    def native_anchor(self) -> NativeTextAnchor | None:
+        """The anchor that replaces the page. A `pdf_region` only restates the page: None."""
+        return None if isinstance(self.anchor, PdfRegionAnchor) else self.anchor
 
 
 class ProductCoreDocument(ContractModel):
@@ -49,16 +74,27 @@ class ProductCoreDocument(ContractModel):
     source_id: Identifier | None = None
     source_version_id: Identifier | None = None
     immutable_object_key: Annotated[str, Field(min_length=1, max_length=1_024)]
-    ocr_object_key: Annotated[str, Field(min_length=1, max_length=1_024)]
+    # Exactly one route: `ocr_object_key` with `page_count` (PDF), or
+    # `text_manifest_object_key` (native text, which has no pages).
+    ocr_object_key: Annotated[str, Field(min_length=1, max_length=1_024)] | None = Field(
+        default=None, exclude_if=is_absent
+    )
+    text_manifest_object_key: Annotated[str, Field(min_length=1, max_length=1_024)] | None = Field(
+        default=None, exclude_if=is_absent
+    )
     content_sha256: Sha256
     title: Annotated[str, Field(min_length=1, max_length=500)]
     source_filename: Annotated[str, Field(min_length=1, max_length=500)]
-    page_count: Annotated[int, Field(ge=1, le=100_000)]
+    page_count: Annotated[int, Field(ge=1, le=100_000)] | None = Field(
+        default=None, exclude_if=is_absent
+    )
     regions: Annotated[tuple[ProductCoreRegion, ...], Field(min_length=1, max_length=100_000)]
 
-    @field_validator("immutable_object_key", "ocr_object_key")
+    @field_validator("immutable_object_key", "ocr_object_key", "text_manifest_object_key")
     @classmethod
-    def safe_object_key(cls, value: str) -> str:
+    def safe_object_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
         if "\\" in value or any(part in {"", ".", ".."} for part in value.split("/")):
             raise ValueError("object key must be a safe relative path")
         if any(ord(character) < 32 or ord(character) == 127 for character in value):
@@ -71,7 +107,20 @@ class ProductCoreDocument(ContractModel):
             raise ValueError("region IDs must be unique within a document")
         if len({region.order for region in self.regions}) != len(self.regions):
             raise ValueError("region order values must be unique within a document")
-        if max(region.page_number1 for region in self.regions) > self.page_count:
+        if (self.ocr_object_key is None) == (self.text_manifest_object_key is None):
+            raise ValueError("exactly one of ocrObjectKey or textManifestObjectKey is required")
+        pages = [region.page_number1 for region in self.regions if region.page_number1 is not None]
+        if self.text_manifest_object_key is not None:
+            if self.page_count is not None:
+                raise ValueError("a native text document has no pageCount")
+            if pages:
+                raise ValueError("every native text region needs a native text anchor")
+            return self
+        if self.page_count is None:
+            raise ValueError("pageCount is required with ocrObjectKey")
+        if len(pages) != len(self.regions):
+            raise ValueError("native text anchors require textManifestObjectKey")
+        if max(pages) > self.page_count:
             raise ValueError("region page exceeds pageCount")
         return self
 
@@ -86,9 +135,17 @@ class PreviousUnit(ContractModel):
     anchor: str
     neighbour_anchors: tuple[str, ...] = ()
     evidence_id: Identifier
-    page_number1: Annotated[int, Field(ge=1)]
+    page_number1: Annotated[int, Field(ge=1)] | None = Field(default=None, exclude_if=is_absent)
+    # `anchor` above is the identity anchor string; this is where native text evidence sits.
+    source_anchor: NativeTextAnchor | None = Field(default=None, exclude_if=is_absent)
     authority: str | None = None
     identity_state: Literal["matched", "new", "unresolved"]
+
+    @model_validator(mode="after")
+    def bind_location(self) -> PreviousUnit:
+        if (self.page_number1 is None) == (self.source_anchor is None):
+            raise ValueError("a unit needs exactly one of pageNumber1 or sourceAnchor")
+        return self
 
 
 class PreviousWorldSnapshot(ContractModel):

@@ -530,7 +530,8 @@ class SemanticSource:
     evidence_id: str
     text: str
     authority: str
-    page_number1: int = 0
+    # None for native text: no page, so the per-page relation cap does not apply.
+    page_number1: int | None = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -883,9 +884,9 @@ def _supply_relations(
     evidence.
     """
     relations: list[SemanticRelation] = []
-    kept_on_page: Counter[tuple[str, int]] = Counter()
+    kept_on_page: Counter[tuple[str, int | None]] = Counter()
     kept_in_source: Counter[str] = Counter()
-    dropped_on_page: Counter[tuple[str, int]] = Counter()
+    dropped_on_page: Counter[tuple[str, int | None]] = Counter()
     dropped_in_source: Counter[str] = Counter()
     for waiting in pending:
         publisher = publishers[waiting.source.source_id]
@@ -922,7 +923,7 @@ def _supply_relations(
         source_id = waiting.source.source_id
         page_key = (source_id, waiting.source.page_number1)
         for relation_id in sorted(found):
-            if kept_on_page[page_key] >= MAX_SUPPLY_RELATIONS_PER_PAGE:
+            if page_key[1] is not None and kept_on_page[page_key] >= MAX_SUPPLY_RELATIONS_PER_PAGE:
                 dropped_on_page[page_key] += 1
             elif kept_in_source[source_id] >= MAX_SUPPLY_RELATIONS_PER_SOURCE:
                 dropped_in_source[source_id] += 1

@@ -1028,7 +1028,7 @@ async def _build_figure_assets(
             records.append({"block_id": block.id, "status": "unavailable", "reason": "no_bbox"})
             continue
         bbox1000 = source_ref.bbox1000
-        if bbox1000 is None:
+        if bbox1000 is None or source_ref.page_number1 is None:
             records.append({"block_id": block.id, "status": "unavailable", "reason": "no_bbox"})
             continue
         page = pages_by_number.get(source_ref.page_number1)

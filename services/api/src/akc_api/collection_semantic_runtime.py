@@ -1992,6 +1992,8 @@ def _source_reference_is_valid(
     return bool(
         receipt is not None
         and source.document_version_id == document.document_version_id
+        and source.page_index0 is not None
+        and source.page_number1 is not None
         and source.page_index0 + 1 == source.page_number1
         and 1 <= source.page_number1 <= receipt.expected_page_count
     )
