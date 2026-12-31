@@ -70,9 +70,23 @@
       "additionalProperties": false,
       "required": [
         "documentId",
-        "documentVersionId",
-        "pageIndex0",
-        "pageNumber1"
+        "documentVersionId"
+      ],
+      "oneOf": [
+        {
+          "required": ["pageIndex0", "pageNumber1"],
+          "not": { "required": ["sourceAnchor"] }
+        },
+        {
+          "required": ["sourceAnchor"],
+          "not": {
+            "anyOf": [
+              { "required": ["pageIndex0"] },
+              { "required": ["pageNumber1"] },
+              { "required": ["bbox1000"] }
+            ]
+          }
+        }
       ],
       "properties": {
         "documentId": { "$ref": "#/$defs/id" },
@@ -80,12 +94,67 @@
         "pageIndex0": { "type": "integer", "minimum": 0 },
         "pageNumber1": { "type": "integer", "minimum": 1 },
         "bbox1000": { "$ref": "#/$defs/bbox1000" },
+        "sourceAnchor": { "$ref": "#/$defs/nativeTextAnchor" },
         "nativeObjectId": { "$ref": "#/$defs/id" },
         "imageAssetId": { "$ref": "#/$defs/id" },
         "timeStartMs": { "type": "integer", "minimum": 0 },
         "timeEndMs": { "type": "integer", "minimum": 0 }
       },
       "x-akc-invariant": "pageNumber1 == pageIndex0 + 1"
+    },
+    "nativeTextAnchor": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "lineStart", "lineEnd"],
+          "dependentRequired": { "charStart": ["charEnd"], "charEnd": ["charStart"] },
+          "properties": {
+            "kind": { "const": "text_lines" },
+            "lineStart": { "type": "integer", "minimum": 1 },
+            "lineEnd": { "type": "integer", "minimum": 1 },
+            "charStart": { "type": "integer", "minimum": 0 },
+            "charEnd": { "type": "integer", "minimum": 0 },
+            "headingPath": {
+              "type": "array",
+              "maxItems": 16,
+              "items": { "type": "string", "minLength": 1, "maxLength": 1024 }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "sheetOrFile", "rowStart", "rowEnd"],
+          "properties": {
+            "kind": { "const": "table_rows" },
+            "sheetOrFile": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "rowStart": { "type": "integer", "minimum": 1 },
+            "rowEnd": { "type": "integer", "minimum": 1 },
+            "headers": {
+              "type": "array",
+              "maxItems": 1024,
+              "items": { "type": "string", "maxLength": 1024 }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "pointer"],
+          "dependentRequired": { "lineStart": ["lineEnd"], "lineEnd": ["lineStart"] },
+          "properties": {
+            "kind": { "const": "json_pointer" },
+            "pointer": {
+              "type": "string",
+              "maxLength": 2048,
+              "pattern": "^(?:/(?:[^~/]|~[01])*)*$"
+            },
+            "lineStart": { "type": "integer", "minimum": 1 },
+            "lineEnd": { "type": "integer", "minimum": 1 }
+          }
+        }
+      ]
     },
     "cell": {
       "type": "object",

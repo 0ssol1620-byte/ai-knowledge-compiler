@@ -302,6 +302,7 @@ def _dedupe_refs(blocks: tuple[CanonicalBlock, ...]) -> tuple[SourceRef, ...]:
             identity = (
                 ref.document_version_id,
                 ref.page_index0,
+                ref.source_anchor,
                 ref.bbox1000.root if ref.bbox1000 else None,
                 ref.time_start_ms,
                 ref.time_end_ms,

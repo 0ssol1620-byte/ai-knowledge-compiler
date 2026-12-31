@@ -6,8 +6,9 @@ misconfigurations:
     statement: >-
       Bounded false positive: the findings are non-secret TTL values and the
       literal fail-closed boolean false. All credentials are supplied through
-      required Kubernetes Secret references.
-    expired_at: 2026-12-31
+      required Kubernetes Secret references. Renewed 2026-12-31 for one month; re-verify both
+      ConfigMaps before extending again.
+    expired_at: 2027-02-01
   - id: DS-0002
     paths:
       - infra/runpod/v6/images/ovisocr2-m1/Dockerfile
@@ -16,5 +17,6 @@ misconfigurations:
       sshd as root to bind port 22 and create a least-privilege authenticated
       session. Public-key authentication is mandatory, password login is
       disabled, and the image performs no package installation or model
-      download after startup.
-    expired_at: 2026-12-31
+      download after startup. Renewed 2026-12-31 for one month; re-verify the
+      SSH hardening before extending again.
+    expired_at: 2027-02-01

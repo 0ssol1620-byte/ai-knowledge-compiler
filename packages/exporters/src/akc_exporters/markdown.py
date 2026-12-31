@@ -70,7 +70,14 @@ def _urn(kind: str, value: str) -> str:
 
 
 def _page_range(document: CanonicalDocument) -> str:
-    pages = sorted({ref.page_number1 for block in document.blocks for ref in block.source_refs})
+    pages = sorted(
+        {
+            ref.page_number1
+            for block in document.blocks
+            for ref in block.source_refs
+            if ref.page_number1 is not None  # native text evidence has no page
+        }
+    )
     if not pages:
         return "unknown"
     ranges: list[str] = []
@@ -264,7 +271,7 @@ def export_markdown(
             )
             confidence = "unknown" if block.confidence is None else f"{block.confidence:.4f}"
             comment = (
-                f"<!-- akmp:block id={block.id} page={first_ref.page_number1} "
+                f"<!-- akmp:block id={block.id} page={first_ref.page_number1 or 'none'} "
                 f"bbox={bbox} origin={block.origin.value} confidence={confidence} -->\n"
             )
         block_start = cursor + len(comment)

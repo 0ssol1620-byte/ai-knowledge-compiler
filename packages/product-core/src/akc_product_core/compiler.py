@@ -37,6 +37,7 @@ from akc_cir.models import (
     CanonicalBlock,
     CanonicalDocument,
     ContentLayer,
+    NativeTextAnchor,
     SourceRef,
 )
 from akc_cir.recompilation import (
@@ -124,6 +125,38 @@ _TTL_NODE = re.compile(r"^<urn:tavonel:([^>]+)> a tav:(\S+) \.$")
 _TTL_EDGE = re.compile(r"^<urn:tavonel:([^>]+)> tav:(\S+) <urn:tavonel:([^>]+)> \.$")
 
 
+def _evidence_id(
+    *,
+    document_version: str,
+    page_number1: int | None,
+    bbox1000: tuple[int, int, int, int] | None,
+    source_anchor: NativeTextAnchor | None,
+    span_text: str | None,
+) -> str:
+    """Page evidence keeps `akc_cir.identity.evidence_id`; native text hashes its anchor."""
+    if source_anchor is None:
+        if page_number1 is None:
+            raise ValueError("evidence needs a page or a source anchor")
+        return evidence_id(
+            document_version=document_version,
+            page_number1=page_number1,
+            bbox1000=bbox1000,
+            span_text=span_text,
+        )
+    return _stable_id(
+        "ev",
+        document_version,
+        canonical_json(source_anchor.model_dump(mode="json", by_alias=True)),
+        normalize_text_for_identity(span_text or ""),
+    )
+
+
+def _evidence_location(ref: dict[str, Any]) -> dict[str, Any]:
+    if "sourceAnchor" in ref:
+        return {"sourceAnchor": ref["sourceAnchor"]}
+    return {"pageNumber1": ref["pageNumber1"], "bbox1000": ref.get("bbox1000")}
+
+
 def _jsonld_node(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "@id": f"urn:tavonel:{item['stableId']}",
@@ -132,8 +165,7 @@ def _jsonld_node(item: dict[str, Any]) -> dict[str, Any]:
             {
                 "documentId": ref["documentId"],
                 "documentVersionId": ref["documentVersionId"],
-                "pageNumber1": ref["pageNumber1"],
-                "bbox1000": ref.get("bbox1000"),
+                **_evidence_location(ref),
             }
             for ref in item["sourceRefs"]
         ],
@@ -309,7 +341,7 @@ def _link_predicate(source_kind: str, target_kind: str, link_index: int) -> str:
 
 
 class ProductCoreCompiler:
-    """Compile an immutable OCR collection into a non-promoted candidate world."""
+    """Compile an immutable OCR or native text collection into a non-promoted candidate world."""
 
     def __init__(
         self,
@@ -648,13 +680,16 @@ class ProductCoreCompiler:
         reviews: list[str] = []
         seeds: list[UnitSnapshot] = []
         for region in sorted(document.regions, key=lambda item: item.order):
-            if region.bbox1000 is None:
+            native = region.native_anchor
+            if native is None and region.bbox1000 is None:
                 reviews.append(
                     f"REGION_CITATION_UNAVAILABLE:{derived_source_id}:{region.region_id}"
                 )
             if region.authority == "unclassified":
                 reviews.append(f"AUTHORITY_UNCLASSIFIED:{derived_source_id}:{region.region_id}")
-            path = (document.title, f"page-{region.page_number1}", region.block_type.value)
+            # Native text is grouped by anchor kind, so a shifted line keeps its identity path.
+            location = f"page-{region.page_number1}" if native is None else native.kind
+            path = (document.title, location, region.block_type.value)
             anchor = region.native_object_id or region.region_id
             seeds.append(
                 UnitSnapshot(
@@ -666,10 +701,11 @@ class ProductCoreCompiler:
                     text=region.text,
                     document_path=path,
                     anchor=anchor,
-                    evidence_id=evidence_id(
+                    evidence_id=_evidence_id(
                         document_version=derived_version_id,
                         page_number1=region.page_number1,
                         bbox1000=(region.bbox1000.as_tuple() if region.bbox1000 else None),
+                        source_anchor=native,
                         span_text=region.text,
                     ),
                     page_number1=region.page_number1,
@@ -739,6 +775,7 @@ class ProductCoreCompiler:
                 page_index0=region.page_index0,
                 page_number1=region.page_number1,
                 bbox1000=region.bbox1000,
+                source_anchor=region.native_anchor,
                 native_object_id=region.native_object_id or region.region_id,
             )
             block_id = _stable_id("block", derived_version_id, region.region_id)
@@ -750,7 +787,11 @@ class ProductCoreCompiler:
                     content_layer=ContentLayer.EXTRACTED,
                     raw_text=region.text,
                     normalized_text=normalize_text_for_identity(region.text),
-                    origin=BlockOrigin.OCR_EXTRACTED,
+                    origin=(
+                        BlockOrigin.OCR_EXTRACTED
+                        if region.native_anchor is None
+                        else BlockOrigin.NATIVE_EXTRACTED
+                    ),
                     source_refs=(ref,),
                     confidence=region.confidence,
                     content_hash=content_hash(
@@ -773,7 +814,8 @@ class ProductCoreCompiler:
                     anchor=unit.anchor,
                     neighbour_anchors=unit.neighbour_anchors,
                     evidence_id=unit.evidence_id or "",
-                    page_number1=unit.page_number1 or 1,
+                    page_number1=region.page_number1,
+                    source_anchor=region.native_anchor,
                     authority=unit.authority,
                     identity_state=identity_state,
                 )
@@ -789,8 +831,11 @@ class ProductCoreCompiler:
             blocks=tuple(blocks),
             metadata={
                 "immutableObjectKey": document.immutable_object_key,
-                "ocrObjectKey": document.ocr_object_key,
-                "pageCount": document.page_count,
+                **(
+                    {"ocrObjectKey": document.ocr_object_key, "pageCount": document.page_count}
+                    if document.text_manifest_object_key is None
+                    else {"textManifestObjectKey": document.text_manifest_object_key}
+                ),
                 "matchingPolicy": "legacy",
             },
             created_at=request.requested_at,
@@ -869,7 +914,11 @@ class ProductCoreCompiler:
                         collection_id=request.collection_id,
                         kind=KnowledgeObjectKind.BLOCK,
                         source_refs=block.source_refs,
-                        origin=KnowledgeOrigin.VISUAL_EXTRACTED,
+                        origin=(
+                            KnowledgeOrigin.NATIVE_EXTRACTED
+                            if block.origin is BlockOrigin.NATIVE_EXTRACTED
+                            else KnowledgeOrigin.VISUAL_EXTRACTED
+                        ),
                         verification_state=KnowledgeVerificationState.VERIFIED_WITH_WARNING,
                         created_by_activity=activity,
                         version=1,
@@ -877,10 +926,11 @@ class ProductCoreCompiler:
                     )
                 )
         block_by_evidence = {
-            evidence_id(
+            _evidence_id(
                 document_version=document.document_version_id,
                 page_number1=ref.page_number1,
                 bbox1000=(ref.bbox1000.as_tuple() if ref.bbox1000 else None),
+                source_anchor=ref.source_anchor,
                 span_text=block.raw_text,
             ): block
             for document in documents
@@ -907,7 +957,11 @@ class ProductCoreCompiler:
                     collection_id=request.collection_id,
                     kind=KnowledgeObjectKind.EVIDENCE,
                     source_refs=block.source_refs,
-                    origin=KnowledgeOrigin.VISUAL_EXTRACTED,
+                    origin=(
+                        KnowledgeOrigin.NATIVE_EXTRACTED
+                        if unit.source_anchor is not None
+                        else KnowledgeOrigin.VISUAL_EXTRACTED
+                    ),
                     verification_state=verification_state,
                     created_by_activity=activity,
                     version=1,
@@ -1311,7 +1365,10 @@ class ProductCoreCompiler:
 
         immutable_inputs = all(
             content_addressed(document.immutable_object_key, document.content_sha256)
-            and content_addressed(document.ocr_object_key, document.content_sha256)
+            and content_addressed(
+                document.ocr_object_key or document.text_manifest_object_key or "",
+                document.content_sha256,
+            )
             for document in request.documents
         )
         return {
@@ -1459,8 +1516,12 @@ class ProductCoreCompiler:
                     "evidenceId": evidence_ids[0],
                     "evidenceIds": evidence_ids,
                     "evidenceRefs": evidence,
-                    "pageNumber1": group[0].page_number1,
-                    "bbox1000": bbox,
+                    # Native text chunks have no page: their anchors are in evidenceRefs.
+                    **(
+                        {"pageNumber1": group[0].page_number1, "bbox1000": bbox}
+                        if group[0].source_anchor is None
+                        else {}
+                    ),
                     "authority": authority_name,
                     "authorityTier": authority_name_tier,
                     "authorityScore": authority_score,

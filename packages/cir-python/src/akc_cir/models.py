@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from pydantic import Field, RootModel, field_validator, model_validator
+from pydantic import ConfigDict, Field, RootModel, field_validator, model_validator
 
 from .base import Confidence, ContractModel, NonEmptyStr, Sha256, StableId
 
@@ -30,6 +30,115 @@ class BBox1000(RootModel[tuple[Coordinate1000, Coordinate1000, Coordinate1000, C
 
     def as_unit_interval(self) -> tuple[float, float, float, float]:
         return tuple(value / 1000 for value in self.root)  # type: ignore[return-value]
+
+
+_MAX_SAFE_INTEGER = 2**53 - 1
+_LineOrRow = Annotated[int, Field(strict=True, ge=1, le=_MAX_SAFE_INTEGER)]
+_Offset = Annotated[int, Field(strict=True, ge=0, le=_MAX_SAFE_INTEGER)]
+_AnchorLabel = Annotated[
+    str, Field(min_length=1, max_length=1_024, pattern=r"^[^\x00-\x1f\x7f]*$")
+]
+_Header = Annotated[str, Field(max_length=1_024)]
+
+
+def is_absent(value: object) -> bool:
+    """`exclude_if` for fields added to hashed models: unset must not serialise at all."""
+    return value is None
+
+
+class _SourceAnchorModel(ContractModel):
+    """Anchor strings are quoted from the source, so they are never whitespace-stripped."""
+
+    model_config = ConfigDict(str_strip_whitespace=False)
+
+
+class PdfRegionAnchor(_SourceAnchorModel):
+    kind: Literal["pdf_region"]
+    page_index0: _Offset
+    page_number1: _LineOrRow
+    bbox1000: BBox1000 | None = None
+
+    @model_validator(mode="after")
+    def validate_page(self) -> PdfRegionAnchor:
+        if self.page_number1 != self.page_index0 + 1:
+            raise ValueError("pageNumber1 must equal pageIndex0 + 1")
+        return self
+
+
+class TextLinesAnchor(_SourceAnchorModel):
+    """1-based inclusive lines of the canonical text artifact; offsets are code points."""
+
+    kind: Literal["text_lines"]
+    line_start: _LineOrRow
+    line_end: _LineOrRow
+    char_start: _Offset | None = Field(default=None, exclude_if=is_absent)
+    char_end: _Offset | None = Field(default=None, exclude_if=is_absent)
+    heading_path: Annotated[tuple[_AnchorLabel, ...], Field(max_length=16)] | None = Field(
+        default=None, exclude_if=is_absent
+    )
+
+    @model_validator(mode="after")
+    def validate_ranges(self) -> TextLinesAnchor:
+        if self.line_end < self.line_start:
+            raise ValueError("lineEnd must not precede lineStart")
+        if (self.char_start is None) != (self.char_end is None):
+            raise ValueError("charStart and charEnd come as a pair")
+        if (
+            self.char_start is not None
+            and self.char_end is not None
+            and self.line_start == self.line_end
+            and self.char_end <= self.char_start
+        ):
+            raise ValueError("charEnd must follow charStart on a single line")
+        return self
+
+
+class TableRowsAnchor(_SourceAnchorModel):
+    """1-based inclusive CSV records or sheet rows; the header record is row 1."""
+
+    kind: Literal["table_rows"]
+    sheet_or_file: _AnchorLabel
+    row_start: _LineOrRow
+    row_end: _LineOrRow
+    headers: Annotated[tuple[_Header, ...], Field(max_length=1_024)] | None = Field(
+        default=None, exclude_if=is_absent
+    )
+
+    @model_validator(mode="after")
+    def validate_range(self) -> TableRowsAnchor:
+        if self.row_end < self.row_start:
+            raise ValueError("rowEnd must not precede rowStart")
+        return self
+
+
+class JsonPointerAnchor(_SourceAnchorModel):
+    """RFC 6901 pointer; in JSONL it is relative to the record on the named line."""
+
+    kind: Literal["json_pointer"]
+    pointer: Annotated[str, Field(max_length=2_048, pattern=r"^(?:/(?:[^~/]|~[01])*)*$")]
+    line_start: _LineOrRow | None = Field(default=None, exclude_if=is_absent)
+    line_end: _LineOrRow | None = Field(default=None, exclude_if=is_absent)
+
+    @model_validator(mode="after")
+    def validate_lines(self) -> JsonPointerAnchor:
+        if (self.line_start is None) != (self.line_end is None):
+            raise ValueError("lineStart and lineEnd come as a pair")
+        if (
+            self.line_start is not None
+            and self.line_end is not None
+            and self.line_end < self.line_start
+        ):
+            raise ValueError("lineEnd must not precede lineStart")
+        return self
+
+
+NativeTextAnchor = Annotated[
+    TextLinesAnchor | TableRowsAnchor | JsonPointerAnchor, Field(discriminator="kind")
+]
+SourceAnchor = Annotated[
+    PdfRegionAnchor | TextLinesAnchor | TableRowsAnchor | JsonPointerAnchor,
+    Field(discriminator="kind"),
+]
 
 
 class BlockOrigin(StrEnum):
@@ -73,9 +182,11 @@ class BlockType(StrEnum):
 class SourceRef(ContractModel):
     document_id: StableId
     document_version_id: StableId
-    page_index0: Annotated[int, Field(ge=0)]
-    page_number1: Annotated[int, Field(ge=1)]
+    page_index0: Annotated[int, Field(ge=0)] | None = Field(default=None, exclude_if=is_absent)
+    page_number1: Annotated[int, Field(ge=1)] | None = Field(default=None, exclude_if=is_absent)
     bbox1000: BBox1000 | None = None
+    # Native text evidence has a source anchor instead of a page. Never both.
+    source_anchor: NativeTextAnchor | None = Field(default=None, exclude_if=is_absent)
     native_object_id: StableId | None = None
     image_asset_id: StableId | None = None
     time_start_ms: Annotated[int, Field(ge=0)] | None = None
@@ -83,8 +194,13 @@ class SourceRef(ContractModel):
 
     @model_validator(mode="after")
     def validate_page_and_time(self) -> SourceRef:
-        if self.page_number1 != self.page_index0 + 1:
-            raise ValueError("pageNumber1 must equal pageIndex0 + 1")
+        if self.source_anchor is None:
+            if self.page_index0 is None or self.page_number1 is None:
+                raise ValueError("pageIndex0 and pageNumber1 are required without sourceAnchor")
+            if self.page_number1 != self.page_index0 + 1:
+                raise ValueError("pageNumber1 must equal pageIndex0 + 1")
+        elif (self.page_index0, self.page_number1, self.bbox1000) != (None, None, None):
+            raise ValueError("native text evidence carries no page and no bbox")
         if (self.time_start_ms is None) != (self.time_end_ms is None):
             raise ValueError("time range requires both start and end")
         if (
