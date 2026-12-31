@@ -103,8 +103,19 @@ jobs:
           python -m pip install "uv==0.13.4"
           python -m uv sync --locked --extra dev
           python -m uv pip check --python .venv/bin/python
+          # Time-bounded exceptions: no patched release exists on PyPI for either
+          # advisory (checked 2026-12-31). pip-audit has no expiry of its own, so
+          # the date test drops both ignores from 2027-02-01 (UTC).
+          #   GHSA-g75f-g53v-794x  bleach 6.4.0: needs linkify(parse_email=True);
+          #                        this repository only calls bleach.clean.
+          #   CVE-2026-137940      pillow 13.0.0: needs ImageMath divide/modulo;
+          #                        this repository does not use ImageMath.
+          ignores=()
+          if [[ "$(date -u +%F)" < "2027-02-01" ]]; then
+            ignores=(--ignore-vuln GHSA-g75f-g53v-794x --ignore-vuln CVE-2026-137940)
+          fi
           python -m uv run --locked --extra dev pip-audit \
-            --local --skip-editable --progress-spinner off
+            --local --skip-editable --progress-spinner off "${ignores[@]}"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"

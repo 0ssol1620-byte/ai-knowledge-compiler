@@ -24,7 +24,7 @@ overrides:
   # The previous brace-expansion pin (5.0.8) was itself inside the vulnerable
   # range the advisory names.
   brace-expansion: 5.0.11
-  js-yaml: 4.3.2
+  js-yaml: 4.3.3
   image-size: 2.0.3
   tmp: 0.2.7
   nanoid: ^3.3.18
@@ -32,10 +32,16 @@ overrides:
   postcss: 8.5.24
   sharp: 0.35.5
   source-map-js: 1.2.2
-  vite: 7.3.7
+  vite: 7.3.8
   basic-ftp: 6.2.1
   cross-spawn: 7.1.2
-  ws: 8.23.1
+  ws: 8.23.4
+  # 2026-12-31 security track: critical/high findings. The same day's bumps of
+  # vite (GHSA-p4f5-76q4-ffq7), ws and js-yaml are applied to the pins above.
+  #   parse5    <8.1.1  GHSA-wp8c-jm64-5g84, via jsdom
+  #   domutils  <4.0.3  GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr, via impeccable
+  parse5: 8.1.1
+  domutils: 4.1.2
   # 2026-12-12 security track: pnpm audit moderate findings (5 packages)
   css-what: 8.1.0
   ip-address: 10.7.7
