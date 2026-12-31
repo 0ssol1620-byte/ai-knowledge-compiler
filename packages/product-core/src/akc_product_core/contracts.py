@@ -9,9 +9,12 @@ from akc_cir.base import ContractModel, Sha256
 from akc_cir.models import (
     BBox1000,
     BlockType,
+    JsonPointerAnchor,
     NativeTextAnchor,
     PdfRegionAnchor,
     SourceAnchor,
+    TableRowsAnchor,
+    TextLinesAnchor,
     is_absent,
 )
 from pydantic import Field, StringConstraints, field_validator, model_validator
@@ -88,6 +91,15 @@ class ProductCoreDocument(ContractModel):
     page_count: Annotated[int, Field(ge=1, le=100_000)] | None = Field(
         default=None, exclude_if=is_absent
     )
+    # Counts from `text-manifest.json`, native route only. Caller-asserted: Core reads no storage.
+    # `lineCount` is required there; `recordCount` (CSV records, header included) is required by a
+    # `table_rows` anchor and is null in the manifest of formats that have no records.
+    line_count: Annotated[int, Field(strict=True, ge=1)] | None = Field(
+        default=None, exclude_if=is_absent
+    )
+    record_count: Annotated[int, Field(strict=True, ge=0)] | None = Field(
+        default=None, exclude_if=is_absent
+    )
     regions: Annotated[tuple[ProductCoreRegion, ...], Field(min_length=1, max_length=100_000)]
 
     @field_validator("immutable_object_key", "ocr_object_key", "text_manifest_object_key")
@@ -115,7 +127,10 @@ class ProductCoreDocument(ContractModel):
                 raise ValueError("a native text document has no pageCount")
             if pages:
                 raise ValueError("every native text region needs a native text anchor")
+            self._check_anchor_ranges()
             return self
+        if (self.line_count, self.record_count) != (None, None):
+            raise ValueError("lineCount and recordCount belong to textManifestObjectKey")
         if self.page_count is None:
             raise ValueError("pageCount is required with ocrObjectKey")
         if len(pages) != len(self.regions):
@@ -123,6 +138,24 @@ class ProductCoreDocument(ContractModel):
         if max(pages) > self.page_count:
             raise ValueError("region page exceeds pageCount")
         return self
+
+    def _check_anchor_ranges(self) -> None:
+        """Fail closed: an anchor may not point past the end of the artifact it cites."""
+        if self.line_count is None:
+            raise ValueError("lineCount is required with textManifestObjectKey")
+        for region in self.regions:
+            anchor = region.native_anchor
+            if isinstance(anchor, TableRowsAnchor):
+                if self.record_count is None:
+                    raise ValueError("recordCount is required with a table_rows anchor")
+                if anchor.row_end > self.record_count:
+                    raise ValueError("rowEnd exceeds recordCount")
+            elif (
+                isinstance(anchor, TextLinesAnchor | JsonPointerAnchor)
+                and anchor.line_end is not None
+                and anchor.line_end > self.line_count
+            ):
+                raise ValueError("lineEnd exceeds lineCount")
 
 
 class PreviousUnit(ContractModel):

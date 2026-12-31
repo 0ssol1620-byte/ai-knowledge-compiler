@@ -84,6 +84,8 @@ def _text_payload(
         "sourceVersionId": document_version_id(source=source, content_sha256=digest),
         "immutableObjectKey": f"{base}/source.md",
         "textManifestObjectKey": f"{base}/text-manifest.json",
+        "lineCount": 12,
+        "recordCount": 9,
         "contentSha256": digest,
         "title": "Notes",
         "sourceFilename": "notes.md",
@@ -303,11 +305,50 @@ PAGED = {"regionId": "region-2", "order": 1, "text": "x", "pageIndex0": 0, "page
         {"textManifestObjectKey": "a\\text-manifest.json"},
         {"regions": [PAGED]},
         {"regions": [_region(anchor=LINES), PAGED]},
+        {"lineCount": None},
+        {"lineCount": 0},
+        {"lineCount": "12"},
+        {"recordCount": -1},
     ],
 )
 def test_native_text_document_is_refused(change: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         ProductCoreDocument.model_validate({**_text_payload(), **change})
+
+
+ROWS = ANCHORS[2]  # rows 4-9
+POINTER = ANCHORS[4]  # line 12
+
+
+@pytest.mark.parametrize(
+    ("anchor", "counts"),
+    [
+        (LINES, {"lineCount": 3, "recordCount": None}),
+        (ROWS, {"lineCount": 1, "recordCount": 9}),  # a CSV record is not a physical line
+        (POINTER, {"lineCount": 12, "recordCount": None}),
+        ({"kind": "json_pointer", "pointer": ""}, {"lineCount": 1, "recordCount": None}),
+    ],
+)
+def test_anchor_ending_on_the_last_line_or_record_is_accepted(
+    anchor: dict[str, Any], counts: dict[str, Any]
+) -> None:
+    ProductCoreDocument.model_validate({**_text_payload(anchor=anchor), **counts})
+
+
+@pytest.mark.parametrize(
+    ("anchor", "counts", "message"),
+    [
+        (LINES, {"lineCount": 2}, "lineEnd exceeds lineCount"),
+        (POINTER, {"lineCount": 11}, "lineEnd exceeds lineCount"),
+        (ROWS, {"recordCount": 8}, "rowEnd exceeds recordCount"),
+        (ROWS, {"recordCount": None}, "recordCount is required"),
+    ],
+)
+def test_anchor_past_the_end_of_the_artifact_is_refused(
+    anchor: dict[str, Any], counts: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        ProductCoreDocument.model_validate({**_text_payload(anchor=anchor), **counts})
 
 
 @pytest.mark.parametrize(
@@ -316,6 +357,8 @@ def test_native_text_document_is_refused(change: dict[str, Any]) -> None:
         {"pageCount": None},
         {"ocrObjectKey": None},
         {"regions": [_region(anchor=LINES)]},  # anchors on the PDF route
+        {"lineCount": 1},
+        {"recordCount": 1},
     ],
 )
 def test_pdf_document_is_refused(change: dict[str, Any]) -> None:
