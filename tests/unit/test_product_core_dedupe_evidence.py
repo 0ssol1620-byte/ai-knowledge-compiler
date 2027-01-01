@@ -29,6 +29,7 @@ from akc_product_core.contracts import (
 )
 
 from .test_product_core_bridge import RELEASE, _document, _request, _sha
+from .test_product_core_native_text import ANCHORS, LINES, TEXT, _files, _text_payload
 
 BASELINE = Path(__file__).with_name("product_core_prefix_digests.json")
 NVIDIA = (
@@ -199,3 +200,73 @@ def test_the_validator_still_rejects_duplicate_object_ids() -> None:
     payload["objects"] = [*payload["objects"], payload["objects"][-1]]
     with pytest.raises(ValueError, match="object IDs must be unique"):
         CanonicalKnowledgeModel.model_validate(payload)
+
+
+def _native_duplicate_document(
+    anchor: dict[str, object],
+    *,
+    second_anchor: dict[str, object] | None = None,
+    text: str = TEXT,
+) -> ProductCoreDocument:
+    """Two native regions with the same text; by default they also share the source anchor."""
+    payload = _text_payload(anchor=anchor, text=text)
+    first = payload["regions"][0]
+    second = {**first, "regionId": "region-2", "order": 1, "anchor": second_anchor or anchor}
+    return ProductCoreDocument.model_validate({**payload, "regions": [first, second]})
+
+
+@pytest.mark.parametrize("anchor", ANCHORS)
+def test_native_text_duplicate_evidence_compiles_once_and_keeps_both_citations(
+    anchor: dict[str, object],
+) -> None:
+    result = _compile((_native_duplicate_document(anchor),))
+
+    assert result.status == "completed", result.candidate.review_reasons
+    units = result.candidate.units
+    assert len({unit.logical_id for unit in units}) == 2
+    assert len({unit.evidence_id for unit in units}) == 1  # precondition
+
+    objects = _objects(result)
+    assert len({obj.stable_id for obj in objects}) == len(objects)
+    [evidence] = [obj for obj in objects if obj.kind.value == "evidence"]
+    assert evidence.origin.value == "native_extracted"
+    assert [ref.native_object_id for ref in evidence.source_refs] == ["region-1", "region-2"]
+    assert all(ref.source_anchor and ref.page_number1 is None for ref in evidence.source_refs)
+    claims = [obj for obj in objects if obj.kind.value == "claim"]
+    assert sorted(ref.native_object_id for obj in claims for ref in obj.source_refs) == [
+        "region-1",
+        "region-2",
+    ]
+    assert all(evidence.stable_id in obj.links for obj in claims)
+
+    # The exported ontology cites the anchor, never a page.
+    nodes = json.loads(_files(result)["ontology/knowledge.jsonld"])["@graph"]
+    cited = [ref for node in nodes for ref in node["evidence"]]
+    assert cited and all(ref["sourceAnchor"] == anchor for ref in cited)
+
+
+def test_native_text_same_text_on_different_lines_stays_two_evidence_objects() -> None:
+    other_line = {**LINES, "lineStart": 8, "lineEnd": 8}
+    result = _compile((_native_duplicate_document(LINES, second_anchor=other_line),))
+
+    evidence = [obj for obj in _objects(result) if obj.kind.value == "evidence"]
+    assert len(evidence) == 2
+    assert all(len(obj.source_refs) == 1 for obj in evidence)
+
+
+def test_native_text_duplicate_evidence_survives_an_incremental_revision() -> None:
+    document = _native_duplicate_document(LINES)
+    first = _compile((document,), "native-first")
+    previous = PreviousWorldSnapshot(
+        world_state_id=first.candidate.world_state_id,
+        manifest_digest=first.candidate.manifest_digest,
+        units=first.candidate.units,
+        artifact_hashes=first.candidate.artifact_hashes,
+    )
+
+    edited = _native_duplicate_document(LINES, text=TEXT.replace("120", "130"))
+    second = _compile((edited,), "native-next", previous)
+
+    assert second.receipt.equivalence == "passed"
+    [evidence] = [obj for obj in _objects(second) if obj.kind.value == "evidence"]
+    assert [ref.native_object_id for ref in evidence.source_refs] == ["region-1", "region-2"]
