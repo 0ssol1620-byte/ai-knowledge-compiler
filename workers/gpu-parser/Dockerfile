@@ -34,7 +34,7 @@ RUN useradd --system --uid 10001 --home /nonexistent --shell /usr/sbin/nologin a
 USER 10001
 ENTRYPOINT ["python", "handler.py"]
 
-FROM nvidia/cuda:12.9.1-cudnn-runtime-ubuntu24.04@sha256:d02c4310b6d57ca0b16cd80298bdb33a74187baafe2eccd8a6a16180ddc90802 AS production
+FROM nvidia/cuda:13.5.1-cudnn-runtime-ubuntu24.04@sha256:a655819abc3a2bc27eeecc98cab0afb8f0bcca70bdf4a2fdad47d91430d740dc AS production
 ARG MODEL_REVISION
 ARG PADDLEOCR_VERSION=3.7.0
 ARG PADDLEPADDLE_VERSION=3.2.1
