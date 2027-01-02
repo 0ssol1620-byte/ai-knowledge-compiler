@@ -41,6 +41,7 @@ from akc_cir.models import (
     SourceRef,
 )
 from akc_cir.recompilation import (
+    ArtifactState,
     content_hash,
     plan_recompilation,
     verify_equivalence,
@@ -107,6 +108,11 @@ class CoreOutputTooLargeError(Exception):
 
 # The goal every compile plans its architecture for; corpus_reduce plans the corpus with it too.
 ARCHITECTURE_USER_GOAL = "Build an evidence-bound living knowledge world"
+
+# Collection-wide artifacts. Their hashes cover this compile's own stamp (`requestedAt`, the
+# request id, `identityState`), so a previous world's hash for one of them is never reusable,
+# even when no unit changed.
+_COLLECTION_ARTIFACTS = ("canonical/model", "knowledge/model", "retrieval/global", "export/package")
 
 _RETRIEVAL_MIN_CHARS = 180
 _RETRIEVAL_MAX_CHARS = 720
@@ -458,6 +464,21 @@ class ProductCoreCompiler:
             semantics,
         )
         plan = plan_recompilation(diff=diff, graph=graph, artifacts=artifacts)
+        if previous is not None:
+            plan = replace(
+                plan,
+                targets=tuple(
+                    replace(
+                        target,
+                        state=ArtifactState.STALE,
+                        reason="carries this compile's request metadata",
+                    )
+                    if target.artifact_id in _COLLECTION_ARTIFACTS
+                    and target.state is ArtifactState.CURRENT
+                    else target
+                    for target in plan.targets
+                ),
+            )
         full_hashes = self._artifact_hashes(
             canonical_documents=canonical_documents,
             knowledge_model=knowledge_model,
@@ -1103,7 +1124,7 @@ class ProductCoreCompiler:
         semantics: SemanticCompilation,
     ) -> tuple[DependencyGraph, tuple[str, ...]]:
         edges: list[DependencyEdge] = []
-        artifacts = ["canonical/model", "knowledge/model", "retrieval/global", "export/package"]
+        artifacts = [*_COLLECTION_ARTIFACTS]
         for unit in units:
             claim_id = unit.logical_id
             evidence_node = f"evidence/{unit.evidence_id}"
@@ -1112,12 +1133,7 @@ class ProductCoreCompiler:
                 artifact = f"artifact/{suffix}/{claim_id}"
                 artifacts.append(artifact)
                 edges.append(DependencyEdge(claim_id, artifact, EdgeType.CONSUMED_BY))
-            for artifact in (
-                "canonical/model",
-                "knowledge/model",
-                "retrieval/global",
-                "export/package",
-            ):
+            for artifact in _COLLECTION_ARTIFACTS:
                 edges.append(DependencyEdge(claim_id, artifact, EdgeType.CONSUMED_BY))
         for claim in semantics.claims:
             edges.append(DependencyEdge(claim.claim_id, claim.logical_id, EdgeType.DERIVED_FROM))
