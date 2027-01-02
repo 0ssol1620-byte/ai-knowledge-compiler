@@ -10,6 +10,8 @@ deterministic and independent of the order the regions tuple arrives in.
 
 `PREFIX_DIGESTS` were computed on the unfixed base 0a85dd9 and committed before compiler.py
 changed: every scenario here has unique evidence ids, so its output must not move by a byte.
+Since then only `entity_incremental.response` was re-pinned: it recompiles unchanged documents and
+had recorded the `equivalence=failed` rejection.
 """
 
 from __future__ import annotations
